@@ -692,10 +692,10 @@ if ($含原生) {
         失败项 "原生 M0 词表副本" "原生目录下存在词表副本：$($词表副本.FullName -join '；')"
     }
     $adr文件 = @(Get-ChildItem (Join-Path $root "文档\原生\ADR") -Filter "ADR-*.md" -File -ErrorAction SilentlyContinue)
-    if ($adr文件.Count -eq 24) {
-        Write-Host "原生 M0：ADR 24 份齐备" -ForegroundColor Green
+    if ($adr文件.Count -eq 25) {
+        Write-Host "原生 M0：ADR 25 份齐备" -ForegroundColor Green
     } else {
-        失败项 "原生 M0 ADR" "ADR 数量应为 24，实际 $($adr文件.Count)"
+        失败项 "原生 M0 ADR" "ADR 数量应为 25，实际 $($adr文件.Count)"
     }
 
     # 8.1) 原生 M1：35 课 Token/AST、黄金快照可重复、词法/语法/新手提示反例
