@@ -92,7 +92,10 @@ $CXX链接库 = if ($目标Linux) {
     # 会让 lld 找不到库（本机 -无缓存 曾报 __cxa_*/vtable 未定义，CI Linux 路径本就是正斜杠）。
     @('-L' + $unwind库目录.Replace('\', '/'), '-lc++abi', '-lunwind', '-llzma')
 } elseif ($目标Darwin) {
-    @('-lc++', '-lunwind')
+    # macOS 系统 clang++ 已自动链接 libc++ / libc++abi / libunwind（都在 SDK 内，
+    # libunwind 不是独立可链接的 -l 目标）。显式 -lc++ 触发 duplicate 警告、
+    # -lunwind 直接报 "library 'unwind' not found"，故 Darwin 一律留空交给工具链。
+    @()
 } else {
     @('-lstdc++', '-lgcc_s')
 }
