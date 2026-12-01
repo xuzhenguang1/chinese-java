@@ -88,15 +88,23 @@ if (-not $复用结果) {
 
     Write-Output ("=== ELF 批量编译（后端 {0}，{1} 课）===" -f $后端, $用例.Count)
     $elf们 = @()
+    $编译错误已打印 = $false
     foreach ($u in $用例) {
         $elf = Join-Path $elf目录 ($u.标签 + ".elf")
-        if ($后端 -eq "llvm") {
-            & $cjc 原生 llvm 编译 $u.源.FullName -平台 linux -o $elf *> $null
+        # 捕获 cjc 输出但不刷屏：仅首例编译失败时打印全文（CI 诊断用，M23）。
+        $编译输出 = if ($后端 -eq "llvm") {
+            & $cjc 原生 llvm 编译 $u.源.FullName -平台 linux -o $elf 2>&1 | Out-String
         } else {
-            & $cjc 原生 编译 $u.源.FullName -平台 linux -o $elf *> $null
+            & $cjc 原生 编译 $u.源.FullName -平台 linux -o $elf 2>&1 | Out-String
         }
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $elf)) {
+        $编译码 = $LASTEXITCODE
+        if ($编译码 -ne 0 -or -not (Test-Path $elf)) {
             Write-Output ("ELF 编译失败：{0}" -f $u.名)
+            if (-not $编译错误已打印) {
+                Write-Output ("--- cjc 首个编译错误（{0}）---" -f $u.名)
+                Write-Output $编译输出
+                $编译错误已打印 = $true
+            }
         } else {
             $elf们 += $elf
         }

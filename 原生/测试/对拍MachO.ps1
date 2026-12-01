@@ -66,15 +66,23 @@ foreach ($u in $用例) {
 }
 
 Write-Output ("=== Mach-O 批量编译（后端 {0}，{1} 课）===" -f $后端, $用例.Count)
+$编译错误已打印 = $false
 foreach ($u in $用例) {
     $macos = Join-Path $machO目录 ($u.标签 + ".macos")
-    if ($后端 -eq "llvm") {
-        & $cjc 原生 llvm 编译 $u.源.FullName -平台 darwin -o $macos *> $null
+    # 捕获 cjc 输出但不刷屏：仅首例编译失败时打印全文（CI 诊断用，M23）。
+    $编译输出 = if ($后端 -eq "llvm") {
+        & $cjc 原生 llvm 编译 $u.源.FullName -平台 darwin -o $macos 2>&1 | Out-String
     } else {
-        & $cjc 原生 编译 $u.源.FullName -平台 darwin -o $macos *> $null
+        & $cjc 原生 编译 $u.源.FullName -平台 darwin -o $macos 2>&1 | Out-String
     }
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $macos)) {
+    $编译码 = $LASTEXITCODE
+    if ($编译码 -ne 0 -or -not (Test-Path $macos)) {
         Write-Output ("Mach-O 编译失败：{0}" -f $u.名)
+        if (-not $编译错误已打印) {
+            Write-Output ("--- cjc 首个编译错误（{0}）---" -f $u.名)
+            Write-Output $编译输出
+            $编译错误已打印 = $true
+        }
         continue
     }
     chmod +x $macos
