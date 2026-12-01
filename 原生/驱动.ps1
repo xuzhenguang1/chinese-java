@@ -81,12 +81,16 @@ $平台编译参数 = if ($目标Linux) {
 $unwind库目录 = Join-Path $根目录 "构建\工具链\unwind\lib"
 $unwind头文件 = Join-Path $根目录 "构建\工具链\unwind\libcxx\usr\include\c++\v1"
 $CXX平台参数 = if ($目标Linux) {
-    @('-nostdinc++', '-isystem', $unwind头文件)
+    # -isystem 路径同样须正斜杠（Windows 主机反斜杠会让 clang 交叉编译时找不到
+    # libc++/v1 头，退回错误头文件导致 RTTI vtable 符号不匹配）。
+    @('-nostdinc++', '-isystem', $unwind头文件.Replace('\', '/'))
 } else {
     @()
 }
 $CXX链接库 = if ($目标Linux) {
-    @('-L' + $unwind库目录, '-lc++abi', '-lunwind', '-llzma')
+    # lld 交叉链接 musl 目标时 -L 路径须用正斜杠；Windows 上 Join-Path 产生反斜杠
+    # 会让 lld 找不到库（本机 -无缓存 曾报 __cxa_*/vtable 未定义，CI Linux 路径本就是正斜杠）。
+    @('-L' + $unwind库目录.Replace('\', '/'), '-lc++abi', '-lunwind', '-llzma')
 } elseif ($目标Darwin) {
     @('-lc++', '-lunwind')
 } else {
@@ -442,9 +446,14 @@ function 链接可执行 {
             # musl 静态链接：默认 ld 只支持 PE，必须 -fuse-ld=lld；且 clang 会注入
             # Windows crtbeginT/-lgcc，故 -nostdlib 并手动指定 musl crt1/crti/crtn + libc.a。
             # musl 1.2.5 已把 pthread/dl/rt 并入 libc，无需额外库。
-            $输出 = & $clang --target=$muslTarget --sysroot=$muslSysroot -nostdlib -fuse-ld=lld -static @asan链接参数 `
-                (Join-Path $muslLib "crt1.o") (Join-Path $muslLib "crti.o") `
-                $临时对象们 $CXX链接库 -L$muslLib -lc (Join-Path $muslLib "crtn.o") -o $临时输出 2>&1
+            # M23：静态库用 --start-group/--end-group 包裹，消除 libc++abi/libc/libunwind
+            # 互相引用时的顺序敏感（本机 lld 23 宽松、Ubuntu apt lld 严格，CI 曾报
+            # __cxa_begin_catch 未定义；组内可反复解析符号，跨平台一致）。
+            $muslLib正斜杠 = $muslLib.Replace('\', '/')
+            $输出 = & $clang "--target=$muslTarget" ("--sysroot=" + $muslSysroot.Replace('\', '/')) -nostdlib -fuse-ld=lld -static @asan链接参数 `
+                "$muslLib正斜杠/crt1.o" "$muslLib正斜杠/crti.o" `
+                $临时对象们 "-Wl,--start-group" $CXX链接库 "-L$muslLib正斜杠" -lc "-Wl,--end-group" `
+                "$muslLib正斜杠/crtn.o" -o $临时输出 2>&1
         } elseif ($目标Darwin) {
             # Mach-O：CI macOS runner 用系统 clang + SDK，clang++ 链接系统 libc++/libunwind。
             # 本机 Windows 无 macOS SDK，此分支只在 CI 执行（G7：CI 实跑待环境）。
