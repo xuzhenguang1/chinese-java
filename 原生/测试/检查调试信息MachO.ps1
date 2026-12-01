@@ -84,6 +84,20 @@ foreach ($文件 in $文件们) {
             $段们 = & /usr/bin/objdump --macho --private-headers $读取macos 2>&1 | Out-String
             $含段 = [bool]($段们 -match '__DWARF|__debug_info|__debug_line')
             Write-Output ("[Mach-O段含DWARF] " + $含段)
+            # M23：dump 缓存模块对象（若含 DWARF 则说明丢失在链接；若无则丢在编译）。
+            $模块缓存目录 = Join-Path $根目录 "构建/原生/缓存/模块-darwin"
+            $模块对象们 = @(Get-ChildItem -LiteralPath $模块缓存目录 -Filter "*.ll.o" -ErrorAction SilentlyContinue)
+            Write-Output ("[缓存模块对象数] " + $模块对象们.Count)
+            if ($模块对象们.Count -gt 0) {
+                $首个对象ASCII = Join-Path $读取目录 "mod0.o"
+                Copy-Item -LiteralPath $模块对象们[0].FullName -Destination $首个对象ASCII -Force
+                $模块转储 = & $dwarfdump --debug-info $首个对象ASCII 2>&1 | Out-String
+                $模块含DWARF = [bool]($模块转储 -match 'DW_TAG_compile_unit|debug_info contents:.+[0-9A-Fa-f]{6}')
+                Write-Output ("[缓存模块对象含DWARF] " + $模块含DWARF + " 名=" + $模块对象们[0].Name)
+            }
+            # M23：列出工作目录与产物同名的 dSYM（Apple 可能把 DWARF 挪进 dSYM）。
+            $dSYM们 = @(Get-ChildItem -LiteralPath $工作目录 -Directory -Filter "*.dSYM" -ErrorAction SilentlyContinue)
+            Write-Output ("[dSYM目录数] " + $dSYM们.Count)
             $script:DWARF诊断已打印 = $true
         }
     }
