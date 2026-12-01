@@ -181,6 +181,25 @@ function 查找clang {
     return $null
 }
 
+# M23 CI 实跑修复：clang++ 跨平台解析。Windows 同目录是 clang++.exe，Unix 同目录是
+# clang++（无后缀）；两者都不在则回退 PATH。旧代码在三处硬编码 "clang++.exe"，导致
+# Linux/macOS 下模块对象与异常.cpp（Itanium shim）编译命令不存在、对象未生成，
+# 链接期报 obj0.o/obj9.o no such file。统一走此函数，行为在 Windows 不变。
+function 查找clangPP {
+    param([string]$clang路径)
+    $目录 = Split-Path $clang路径 -Parent
+    foreach ($候选 in @((Join-Path $目录 "clang++.exe"), (Join-Path $目录 "clang++"))) {
+        if ($候选 -and (Test-Path $候选)) {
+            return $候选
+        }
+    }
+    $命令 = Get-Command clang++ -ErrorAction SilentlyContinue
+    if ($命令) {
+        return $命令.Source
+    }
+    return "clang++"
+}
+
 function 确保前端已编译 {
     $源码 = @()
     foreach ($目录 in $源码目录们) {
@@ -386,7 +405,7 @@ function 编译运行时对象 {
         $对象们 += $对象
     }
     # M20 G5：Itanium 抛出 shim（C++ 源文件，按平台选 personality）。
-    $clangPP = Join-Path (Split-Path $clang -Parent) "clang++.exe"
+    $clangPP = 查找clangPP $clang
     $异常源 = Join-Path $运行时.目录 "异常.cpp"
     $异常哈希 = 取文件哈希 $异常源
     $异常对象 = Join-Path $缓存目录 ("异常-{0}.o" -f $异常哈希.Substring(0, 8))
@@ -741,7 +760,7 @@ switch ($子命令) {
             exit 2
         }
         # M20 G5：生成的 C 以 C++ 模式编译，才能落地 try/catch 的 landing 代码。
-        $clangPP = Join-Path (Split-Path $clang -Parent) "clang++.exe"
+        $clangPP = 查找clangPP $clang
 
         $运行时 = 取运行时信息
         $工具链哈希 = 取工具链哈希
