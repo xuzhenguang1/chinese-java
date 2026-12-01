@@ -20,7 +20,9 @@ param(
     [string]$清单,
     # M17：内存检查（仅 linux 生效）。注入 ASan 编译/链接参数，并并入工具链哈希隔离缓存。
     # ASan 不可用时按 ADR-020 的阶梯降级，本旗标保持"尽力检测"语义，不作为硬门槛。
-    [switch]$内存检查
+    [switch]$内存检查,
+    # M22 阶段4：显式指定时强制走 Java 参考前端（回退开关）。默认 windows 走自举 exe。
+    [switch]$参考前端
 )
 
 $ErrorActionPreference = "Continue"
@@ -46,6 +48,16 @@ $目标Darwin = $平台 -eq 'darwin'
 # M21：$目标Unix 控制共享 POSIX 路径（运行时 pthread/clock、C++ 源按 C++ 编译）；
 # Windows 保持逐字节既有行为。darwin 与 linux 都走 Unix 分支，但工具链不同。
 $目标Unix = $目标Linux -or $目标Darwin
+# M22 阶段4：windows 且未显式回退时默认走自举 exe。
+# 自举 LLVM 后端的平台配置硬编码 windows（personality / datalayout / triple），
+# 不支持 linux/darwin；跨平台保留 Java 参考前端，避免破坏 M14/M21 既有行为。
+$使用自举前端 = -not $参考前端 -and $平台 -eq 'windows'
+# M22 阶段5：治本完成后自举 C/LLVM 后端已覆盖自举前端自身全部内建形态
+# （>>> 右移、链式记录访问器、catch/instanceof 用户异常描述符、字符串比较/构建器长度/
+# 路径文件名/路径转文本/文件列举等），自编译 ERROR_COUNT=0 已验证。生产路径与编译器
+# 自身均走自举 exe（windows），仅 linux/darwin 与 -参考前端 回退参考实现。
+# 首次 bootstrap（构建/自举/自举前端.exe 不存在时）仍由 确保自举exe已编译 用参考前端引导。
+$自举exe路径 = Join-Path $根目录 "构建\自举\自举前端.exe"
 $扩展名 = if ($目标Linux) { '.elf' } elseif ($目标Darwin) { '.macos' } else { '.exe' }
 $muslTarget = 'x86_64-linux-musl'
 $muslSysroot = Join-Path $根目录 "构建\工具链\alpine\sysroot"
@@ -200,6 +212,50 @@ function 确保前端已编译 {
     }
 }
 
+# M22 阶段4：确保自举 exe 存在且不比自举源码旧。
+# bootstrap 口径：必须强制用 Java 参考前端引导，否则会形成"用自举 exe 编译自举 exe"的循环依赖。
+# 复用驱动自身的 `-参考前端` 回退开关递归编译，等价于 cjc.ps1 原生 编译 但注入参考模式。
+function 确保自举exe已编译 {
+    $自举源 = Join-Path $根目录 "原生\自举\自举前端.java"
+    if (-not (Test-Path $自举源)) {
+        [Console]::Error.WriteLine("自举 exe 编译失败：缺少 $自举源")
+        exit 2
+    }
+    $需要编译 = -not (Test-Path $自举exe路径)
+    if (-not $需要编译) {
+        $需要编译 = (Get-Item $自举源).LastWriteTime -gt (Get-Item $自举exe路径).LastWriteTime
+    }
+    if (-not $需要编译) { return }
+
+    New-Item -ItemType Directory -Force (Split-Path $自举exe路径) | Out-Null
+    if (-not $script:静默) {
+        Write-Output "自举 exe：用 Java 参考前端引导编译（避免自举循环）"
+    }
+    # 直接调用驱动脚本（cjc.ps1 会剥掉首个「原生」，这里已在其下游，不能再带）。
+    $输出 = & $PSCommandPath 编译 $自举源 -o $自举exe路径 -参考前端 -无缓存 2>&1
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $自举exe路径)) {
+        $输出 | ForEach-Object { [Console]::Error.WriteLine($_) }
+        [Console]::Error.WriteLine("自举 exe 编译失败。")
+        exit 2
+    }
+    if (-not $script:静默) {
+        Write-Output ("自举 exe 已就绪：{0}" -f $自举exe路径)
+    }
+}
+
+# 自举单源命令把入参源路径原样写进 #line / cjk_set_source；而参考前端会先相对化到根目录。
+# 因此单源走自举时传"相对根目录"的路径，并临时切换工作目录到根目录供其读取。
+function 取根相对源 {
+    param([string]$路径)
+    $绝对路径 = [System.IO.Path]::GetFullPath($路径)
+    $规范根 = [System.IO.Path]::GetFullPath($根目录).TrimEnd('\', '/')
+    if ($绝对路径.StartsWith($规范根 + '\', [StringComparison]::OrdinalIgnoreCase) -or
+        $绝对路径.StartsWith($规范根 + '/', [StringComparison]::OrdinalIgnoreCase)) {
+        return $绝对路径.Substring($规范根.Length + 1).Replace('\', '/')
+    }
+    return $绝对路径.Replace('\', '/')
+}
+
 function 转绝对路径 {
     param([string[]]$列表)
     $结果 = @()
@@ -236,6 +292,8 @@ function 取文本哈希 {
 function 取工具链哈希 {
     # 平台/target/sysroot 纳入哈希：切换平台后缓存必然失效，避免 PE/ELF 串味。
     $文本 = 取文件哈希 $PSCommandPath + "|平台=" + $平台
+    # M22 阶段4：前端来源纳入哈希，避免自举/参考两条路径的 C/IR 串缓存。
+    $文本 += "|前端=" + $(if ($使用自举前端) { "自举" } else { "参考" })
     # M17：内存检查开关纳入哈希，避免 ASan 产物与普通产物串缓存。
     $文本 += "|内存检查=" + $(if ($启用内存检查) { "1" } else { "0" })
     if ($目标Linux) {
@@ -712,15 +770,43 @@ switch ($子命令) {
             }
         }
 
-        确保前端已编译
-        if ($是多源) {
-            $前端参数 = @('编译模块', $根目录, $C文件, $源文件) + @($源文件们[1..($源文件们.Count - 1)])
-            运行前端 $前端参数
+        if ($使用自举前端) {
+            确保自举exe已编译
+            Write-Output "前端：自举"
         } else {
-            运行前端 @('编译', $根目录, $源文件, $C文件)
+            Write-Output "前端：参考"
+            确保前端已编译
         }
-        if ($LASTEXITCODE -ne 0) {
-            exit $LASTEXITCODE
+        $前端退出码 = 0
+        if ($是多源) {
+            # 多源命令的参数顺序：输出在入口源之前；其余源保持调用方给定顺序。
+            $前端参数 = @('编译模块', $根目录, $C文件, $源文件) + @($源文件们[1..($源文件们.Count - 1)])
+            if ($使用自举前端) {
+                & $自举exe路径 @前端参数
+                $前端退出码 = $LASTEXITCODE
+            } else {
+                运行前端 $前端参数
+                $前端退出码 = $LASTEXITCODE
+            }
+        } else {
+            if ($使用自举前端) {
+                # 自举单源命令把源路径原样写进产物（#line/cjk_set_source）；
+                # 参考前端会先相对化到根目录，故这里传相对路径并以根目录为工作目录。
+                $相对源 = 取根相对源 $源文件
+                Push-Location $根目录
+                try {
+                    & $自举exe路径 编译 $根目录 $相对源 $C文件
+                    $前端退出码 = $LASTEXITCODE
+                } finally {
+                    Pop-Location
+                }
+            } else {
+                运行前端 @('编译', $根目录, $源文件, $C文件)
+                $前端退出码 = $LASTEXITCODE
+            }
+        }
+        if ($前端退出码 -ne 0) {
+            exit $前端退出码
         }
 
         $C文本 = [System.IO.File]::ReadAllText($C文件, [System.Text.Encoding]::UTF8)
@@ -858,8 +944,15 @@ switch ($子命令) {
             }
         }
 
-        确保前端已编译
-        # M14：前端 LLVM 生成器从 CJC_PLATFORM 读取目标平台配置；生成后恢复原值。
+        if ($使用自举前端) {
+            确保自举exe已编译
+            Write-Output "前端：自举"
+        } else {
+            Write-Output "前端：参考"
+            确保前端已编译
+        }
+        # M14：参考前端 LLVM 生成器从 CJC_PLATFORM 读取目标平台配置；生成后恢复原值。
+        # 自举后端平台配置硬编码 windows，仅在 windows 默认路径启用，故不读该变量。
         $原平台环境变量 = [Environment]::GetEnvironmentVariable('CJC_PLATFORM')
         if ($目标Linux) {
             [Environment]::SetEnvironmentVariable('CJC_PLATFORM', 'linux')
@@ -872,7 +965,20 @@ switch ($子命令) {
         try {
             if ($是多源) {
                 $前端参数 = @('编译模块LLVM', $根目录, $IR文件, $源文件) + @($源文件们[1..($源文件们.Count - 1)])
-                运行前端 $前端参数
+                if ($使用自举前端) {
+                    & $自举exe路径 @前端参数
+                } else {
+                    运行前端 $前端参数
+                }
+            } elseif ($使用自举前端) {
+                # 与单源 C 同理：传相对根目录的源路径，保证 source_filename/#line 与参考一致。
+                $相对源 = 取根相对源 $源文件
+                Push-Location $根目录
+                try {
+                    & $自举exe路径 编译ir $根目录 $相对源 $IR文件
+                } finally {
+                    Pop-Location
+                }
             } else {
                 运行前端 @('编译LLVM', $根目录, $源文件, $IR文件)
             }

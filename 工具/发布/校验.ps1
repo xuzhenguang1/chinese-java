@@ -1668,21 +1668,22 @@ if ($含原生) {
     } else {
         失败项 "原生 M19 文件" ("缺少：" + ($m19缺 -join "、"))
     }
-    # 接线静态检查：两侧前端拼包、两后端 G2 旧别名注入、单测全名 hex 断言。
+    # 接线静态检查：两侧前端拼包、两后端 G2 旧别名已清理（M22 G12=A）、单测全名 hex 断言。
     $m19语义文本 = [System.IO.File]::ReadAllText((Join-Path $root "原生\中间表示\src\中文\原生\中间\语义分析器.java"), [System.Text.Encoding]::UTF8)
     $m19自举文本 = [System.IO.File]::ReadAllText((Join-Path $root "原生\自举\自举前端.java"), [System.Text.Encoding]::UTF8)
     $m19C文本 = [System.IO.File]::ReadAllText((Join-Path $root "原生\后端C\src\中文\原生\后端C\C生成器.java"), [System.Text.Encoding]::UTF8)
     $m19LLVM文本 = [System.IO.File]::ReadAllText((Join-Path $root "原生\后端LLVM\src\中文\原生\后端LLVM\LLVM生成器.java"), [System.Text.Encoding]::UTF8)
     $m19单测文本 = [System.IO.File]::ReadAllText((Join-Path $root "原生\测试\后端同名类测试.java"), [System.Text.Encoding]::UTF8)
+    # M22 G12=A：旧别名过渡期结束，C/LLVM 两后端旧别名注入必须已清理（反转为"不存在"断言）。
     $m19接线OK = ($m19语义文本 -match '当前包名') -and ($m19语义文本 -match '简单名到全名') -and
         ($m19自举文本 -match '包名前缀') -and ($m19自举文本 -match '简单名到全名') -and
-        ($m19C文本 -match '旧简单名') -and ($m19C文本 -match 'M19 旧符号别名') -and
-        ($m19LLVM文本 -match '旧简单名') -and ($m19LLVM文本 -match 'M19 旧符号别名') -and
+        ($m19C文本 -notmatch 'M19 旧符号别名') -and
+        ($m19LLVM文本 -notmatch 'M19 旧符号别名') -and
         ($m19单测文本 -match '同名类符号不同') -and ($m19单测文本 -match '符号含各自包名编码')
     if ($m19接线OK) {
-        Write-Host "原生 M19：两侧前端拼包、C/LLVM 旧别名、单测全名 hex 断言接线就位" -ForegroundColor Green
+        Write-Host "原生 M19：两侧前端拼包、C/LLVM 旧别名已清理、单测全名 hex 断言接线就位" -ForegroundColor Green
     } else {
-        失败项 "原生 M19 接线" "前端拼包/旧别名/单测断言接线缺失"
+        失败项 "原生 M19 接线" "前端拼包/旧别名清理/单测断言接线缺失"
     }
     # 能力层实证：自包含编译 4 模块 + 单测到临时目录，实跑断言 C/LLVM 双后端符号不同（10/0）。
     $m19类目录 = 新建临时目录 "M19校验\同名类"
@@ -1842,6 +1843,33 @@ if ($含原生) {
     运行 "原生 M21 Mach-O 静态断言" { & "$root\原生\测试\静态断言MachO.ps1" }
     运行 "原生 M21 registry/semver 对拍" { & "$root\原生\测试\对拍包管理Registry.ps1" }
     运行 "原生 M21 LSP 四项能力" { & node "$m21扩展目录\test-lsp.js" }
+
+    # 8.21) 原生 M22：完整编译链自举接线（生产路径默认自举 + 参考回退 + 缓存隔离 + 多源命令 + G12 清别名）。
+    $m22文档们 = @(
+        "文档\原生\ADR\ADR-025-M22完整编译链自举.md",
+        "文档\原生\M22\spec.md",
+        "文档\原生\M22\tasks.md",
+        "文档\原生\M22\checklist.md",
+        "文档\原生\M22\对拍报告.md"
+    )
+    $m22缺 = @($m22文档们 | Where-Object { -not (Test-Path (Join-Path $root $_)) })
+    if ($m22缺.Count -eq 0) {
+        Write-Host "原生 M22：ADR-025 与 M22 文档四件套齐备" -ForegroundColor Green
+    } else {
+        失败项 "原生 M22 文件" ("缺少：" + ($m22缺 -join "、"))
+    }
+    # 接线静态检查：驱动默认自举 + --参考前端 回退 + 缓存键并入来源；自举 exe 多源命令；G12 旧别名已清。
+    $m22驱动 = [System.IO.File]::ReadAllText((Join-Path $root "原生\驱动.ps1"), [System.Text.Encoding]::UTF8)
+    $m22自举 = [System.IO.File]::ReadAllText((Join-Path $root "原生\自举\自举前端.java"), [System.Text.Encoding]::UTF8)
+    $m22接线OK = ($m22驱动 -match '\$参考前端') -and ($m22驱动 -match '使用自举前端') -and
+        ($m22驱动 -match '前端=') -and ($m22驱动 -match '确保自举exe已编译') -and
+        ($m22自举 -match '命令\.相等\("编译模块"\)') -and ($m22自举 -match '命令\.相等\("编译模块LLVM"\)') -and
+        ($m22自举 -notmatch 'M19 旧符号别名')
+    if ($m22接线OK) {
+        Write-Host "原生 M22：生产路径默认自举 + --参考前端 回退 + 缓存隔离 + 多源命令接线就位" -ForegroundColor Green
+    } else {
+        失败项 "原生 M22 接线" "驱动开关/缓存隔离/自举多源命令/G12 清理任一缺失"
+    }
 
     运行 "原生补丁编译" {
         & "$root\工具\原生补丁\编译.ps1"
