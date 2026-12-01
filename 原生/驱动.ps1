@@ -488,7 +488,9 @@ function 链接可执行 {
             # 本机 Windows 无 macOS SDK，此分支只在 CI 执行（G7：CI 实跑待环境）。
             $clangPP = Join-Path (Split-Path $clang -Parent) "clang++"
             if (-not (Test-Path $clangPP)) { $clangPP = "clang++" }
-            $输出 = & $clangPP --target=$darwinTarget @平台编译参数 $临时对象们 -lm @CXX链接库 -o $临时输出 2>&1
+            # M23：诊断确认模块 .o 含 DWARF 但最终 Mach-O 无（无 dSYM），丢失在链接。
+            # 显式 -g 要求 Apple clang/ld 把对象调试信息写入可执行文件（不依赖 @平台编译参数展开）。
+            $输出 = & $clangPP -g --target=$darwinTarget @平台编译参数 $临时对象们 -lm @CXX链接库 -o $临时输出 2>&1
         } else {
             $clangPP = Join-Path (Split-Path $clang -Parent) "clang++.exe"
             $输出 = & $clangPP -static $临时对象们 -lm -lwinhttp -lws2_32 -lshell32 @CXX链接库 -o $临时输出 2>&1
