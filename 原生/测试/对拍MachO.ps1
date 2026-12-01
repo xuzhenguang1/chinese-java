@@ -108,6 +108,7 @@ function 归一化($文件) {
 
 $通过 = 0
 $失败 = @()
+$对拍差异已打印 = $false
 foreach ($u in $用例) {
     $jvmOut = Join-Path $结果目录 ($u.标签 + ".jvm.out")
     $macosOut = Join-Path $结果目录 ($u.标签 + ".macos.out")
@@ -119,7 +120,20 @@ foreach ($u in $用例) {
     if ($甲归 -cne $乙归) { $甲归 = 归一化 $jvmOut; $乙归 = 归一化 $macosOut }
     $jvm码 = if (Test-Path (Join-Path $结果目录 ($u.标签 + ".jvm.exit"))) { [System.IO.File]::ReadAllText((Join-Path $结果目录 ($u.标签 + ".jvm.exit"))).Trim() } else { "?" }
     $macos码 = if (Test-Path (Join-Path $结果目录 ($u.标签 + ".macos.exit"))) { [System.IO.File]::ReadAllText((Join-Path $结果目录 ($u.标签 + ".macos.exit"))).Trim() } else { "?" }
-    if ($甲归 -ceq $乙归 -and $jvm码 -eq $macos码) { $通过++ } else { $失败 += $u.名 }
+    if ($甲归 -ceq $乙归 -and $jvm码 -eq $macos码) {
+        $通过++
+    } else {
+        $失败 += $u.名
+        # M23 诊断：仅首例打印 stdout 差异与退出码（CI 上被 *>null 吞掉无法定位）。
+        if (-not $对拍差异已打印) {
+            $截断 = 600
+            Write-Output ("--- Mach-O 首个对拍差异（{0}）---" -f $u.名)
+            Write-Output ("JVM退出码=$jvm码 Mach-O退出码=$macos码")
+            Write-Output ("[JVM stdout] " + $甲归.Substring(0, [Math]::Min($截断, $甲归.Length)).Replace("`n", '\n'))
+            Write-Output ("[Mach-O stdout] " + $乙归.Substring(0, [Math]::Min($截断, $乙归.Length)).Replace("`n", '\n'))
+            $对拍差异已打印 = $true
+        }
+    }
 }
 
 Write-Output ("Mach-O 对拍结果：通过 {0} / 共 {1}（后端 {2}，平台 darwin）" -f $通过, $用例.Count, $后端)

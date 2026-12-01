@@ -38,6 +38,7 @@ $文件们 = foreach ($项 in $路径) { Get-Item (Join-Path $根目录 $项) }
 $通过 = 0
 $失败 = @()
 $序号 = 0
+$script:DWARF诊断已打印 = $false
 foreach ($文件 in $文件们) {
     $序号++
     $名 = $文件.BaseName
@@ -59,6 +60,16 @@ foreach ($文件 in $文件们) {
         $通过++
     } else {
         $失败 += "$名：DWARF 中文源名/行号缺失"
+        # M23 诊断：仅首例打印 line/info 转储片段与两项匹配结果（CI 上无输出无法定位）。
+        if (-not $script:DWARF诊断已打印) {
+            $行匹配 = [bool]($行转储 -match '第01课|第34课|\.java')
+            $信息匹配 = [bool]($信息转储 -match 'DW_TAG_compile_unit')
+            Write-Output ("--- DWARF 首个失败诊断（{0}）line匹配={1} info匹配={2} ---" -f $名, $行匹配, $信息匹配)
+            $行前 = ($行转储 -split "`n" | Where-Object { $_ -match '\.c|\.java|第|include_directories|file_names' } | Select-Object -First 6) -join ' | '
+            Write-Output ("[debug-line 源名行] " + $行前.Substring(0, [Math]::Min(600, $行前.Length)))
+            Write-Output ("[debug-info 前200] " + $信息转储.Substring(0, [Math]::Min(200, $信息转储.Length)).Replace("`n", ' '))
+            $script:DWARF诊断已打印 = $true
+        }
     }
 }
 
