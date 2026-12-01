@@ -70,7 +70,10 @@ $平台编译参数 = if ($目标Linux) {
     # _GNU_SOURCE 同时开放 clock_gettime/_POSIX 与 pthread_getattr_np/musl GNU 扩展。
     @("--target=$muslTarget", "--sysroot=$muslSysroot", '-DCJK_PLATFORM_LINUX', '-D_GNU_SOURCE')
 } elseif ($目标Darwin) {
-    @("--target=$darwinTarget", '-DCJK_PLATFORM_DARWIN', '-D_GNU_SOURCE')
+    # M23：Apple Mach-O 目标从 IR 编译时必须显式 -g 才落 DWARF 段；
+    # ELF/PE 会从 IR 的 !dbg 元数据自动生成，darwin 不会（本机实测：无 -g 时
+    # 产物无 __DWARF 段，加 -g 后出现 __debug_info），故此处单独补 -g。
+    @("--target=$darwinTarget", '-DCJK_PLATFORM_DARWIN', '-D_GNU_SOURCE', '-g')
 } else {
     @()
 }
