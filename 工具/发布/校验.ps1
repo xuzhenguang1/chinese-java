@@ -1871,6 +1871,53 @@ if ($含原生) {
         失败项 "原生 M22 接线" "驱动开关/缓存隔离/自举多源命令/G12 清理任一缺失"
     }
 
+    # 8.22) 原生 M22：自举产物可用性回归防线（阶段5.1 补正）。
+    # 背景：曾出现「编译成功但产物不可用」——自举 exe 编译自身时静态调用串味（命令分派
+    # 全指向分词命令）、8 类内建降级为「未支持表达式」，产物 924KB 无输出；而 8.21 只查
+    # 文件/接线文本、M11 只对拍 MIR 文本，均未覆盖 C/IR 产物可用性。本断言用当前默认
+    # 自举 exe 重编译自举前端自身，检查 C/IR 无降级、命令分派各异，并跑一次分词确认
+    # 产物可运行且汇总零诊断。阈值：降级 ≤1（1 处为生成元无害字符串）、分派 ≥7 路。
+    $m22exe = Join-Path $root "构建\自举\自举前端.exe"
+    $m22自举源 = Join-Path $root "原生\自举\自举前端.java"
+    $m22产物目录 = 新建临时目录 "M22校验\产物可用性"
+    $m22产物C = Join-Path $m22产物目录 "自举前端.c"
+    $m22产物IR = Join-Path $m22产物目录 "自举前端.ll"
+    if (-not (Test-Path $m22exe)) {
+        失败项 "原生 M22 产物可用性" ("自举 exe 不存在：" + $m22exe)
+    } else {
+        $m22产物失败 = @()
+        $忽略 = 捕获输出 { & $m22exe 编译 $root $m22自举源 $m22产物C }
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $m22产物C)) {
+            $m22产物失败 += "C 编译失败"
+        }
+        $忽略 = 捕获输出 { & $m22exe 编译ir $root $m22自举源 $m22产物IR }
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $m22产物IR)) {
+            $m22产物失败 += "IR 编译失败"
+        }
+        if ($m22产物失败.Count -eq 0) {
+            $m22产物C文本 = [System.IO.File]::ReadAllText($m22产物C, [System.Text.Encoding]::UTF8)
+            $m22产物IR文本 = [System.IO.File]::ReadAllText($m22产物IR, [System.Text.Encoding]::UTF8)
+            $m22降级C = [regex]::Matches($m22产物C文本, '未支持表达式').Count
+            $m22降级IR = [regex]::Matches($m22产物IR文本, '未支持表达式').Count
+            $m22分派符号 = @([regex]::Matches($m22产物C文本, '_cjkf_[0-9a-f_]+_str_a_str\(') |
+                ForEach-Object { $_.Value } | Sort-Object -Unique).Count
+            if ($m22降级C -le 1 -and $m22降级IR -le 1 -and $m22分派符号 -ge 7) {
+                Write-Host "原生 M22：自举产物可用性（C 降级=$m22降级C / IR 降级=$m22降级IR / 命令分派=$m22分派符号 路）" -ForegroundColor Green
+            } else {
+                失败项 "原生 M22 产物可用性" "C 降级 $m22降级C / IR 降级 $m22降级IR / 命令分派 $m22分派符号 路（应 ≤1 / ≤1 / ≥7）"
+            }
+            # 产物必须可运行：分词命令输出零诊断汇总（坏 exe 无输出，会被此断言拦下）。
+            $m22分词输出 = 捕获输出 { & $m22exe 分词 $root (Join-Path $root "教程") }
+            if ($m22分词输出 -match '(?m)^汇总\|35\|\d+\|0\|0') {
+                Write-Host "原生 M22：自举产物分词可运行（汇总 35 课、零诊断）" -ForegroundColor Green
+            } else {
+                失败项 "原生 M22 产物分词" "产物未输出零诊断汇总" $m22分词输出
+            }
+        } else {
+            失败项 "原生 M22 产物生成" ("失败：" + ($m22产物失败 -join "、"))
+        }
+    }
+
     运行 "原生补丁编译" {
         & "$root\工具\原生补丁\编译.ps1"
     }
