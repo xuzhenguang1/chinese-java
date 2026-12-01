@@ -115,7 +115,9 @@ void cjk_thread_join(cjk_thread_t 线程) {
 
 /* ---------------- 线程栈顶（保守 GC 扫栈上界） ----------------
  * Win64：TEB.StackBase = gs:0x08；Win32：fs:0x04。
- * Linux：pthread_getattr_np 取栈基址+大小，上界 = 基址+大小（不返回 NULL）。 */
+ * Linux：pthread_getattr_np 取栈基址+大小，上界 = 基址+大小。
+ * Darwin(M23)：macOS SDK 无 pthread_getattr_np，用 pthread_get_stackaddr_np
+ *   + pthread_get_stacksize_np（前者即栈顶高地址，栈向下增长）。 */
 unsigned char *cjk_thread_stack_top(void) {
 #if CJK_PLATFORM_WINDOWS
 #  if defined(_WIN64)
@@ -123,6 +125,13 @@ unsigned char *cjk_thread_stack_top(void) {
 #  else
     return (unsigned char *)__readfsdword(0x04);
 #  endif
+#elif CJK_PLATFORM_DARWIN
+    void *栈顶 = pthread_get_stackaddr_np(pthread_self());
+    size_t 大小 = pthread_get_stacksize_np(pthread_self());
+    if (栈顶 == NULL || 大小 == 0) {
+        return NULL;  /* 取栈信息失败：gc.c 跳过该线程栈扫描（保守但安全）。 */
+    }
+    return (unsigned char *)栈顶;
 #else
     void *基址 = NULL;
     size_t 大小 = 0;
