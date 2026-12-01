@@ -14,6 +14,14 @@ $ErrorActionPreference = "Continue"
 if ($env:OS -eq "Windows_NT") { chcp 65001 | Out-Null }
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
+# M23：与 ELF 对拍对齐，加载差异白名单（第29课「随机整数」等不可确定行）。
+$白名单 = @()
+$白名单文件 = Join-Path $PSScriptRoot "差异白名单.txt"
+if (Test-Path $白名单文件) {
+    $白名单 = @(Get-Content $白名单文件 -Encoding UTF8 |
+        Where-Object { $_.Trim() -ne "" -and -not $_.TrimStart().StartsWith("#") })
+}
+
 # G7 硬门槛：本机 Windows 无 macOS SDK，无法真机编译/运行 Mach-O。
 if ($env:OS -eq "Windows_NT" -or -not (Test-Path '/usr/bin/clang')) {
     Write-Output "=== Mach-O 真机对拍：CI 实跑待环境 ==="
@@ -101,6 +109,10 @@ function 归一路径行($行) {
 function 归一化($文件) {
     $行们 = @((读文本 $文件) -split "\r?\n")
     for ($i = 0; $i -lt $行们.Count; $i++) {
+        # M23：先按白名单归一化不可确定行（对齐 对拍ELF.ps1），再归一化路径。
+        foreach ($式 in $白名单) {
+            if ($行们[$i] -match $式) { $行们[$i] = "__白名单__"; break }
+        }
         if ($行们[$i] -match '写入成功|无法|路径：') { $行们[$i] = 归一路径行 $行们[$i] }
     }
     return ($行们 -join "`n")

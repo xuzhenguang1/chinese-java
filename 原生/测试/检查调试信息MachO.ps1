@@ -29,6 +29,11 @@ $cjc = Join-Path $根目录 "cjc.ps1"
 $工作目录 = Join-Path $根目录 "构建/原生/DWARF断言MachO"
 if (Test-Path $工作目录) { [System.IO.Directory]::Delete($工作目录, $true) }
 New-Item -ItemType Directory -Force $工作目录 | Out-Null
+# M23：与 PE/ELF 检查对齐——llvm-dwarfdump 在含中文路径下可能 ANSI 误读，
+# 复制产物到纯 ASCII 临时路径再读取（DWARF 内嵌的中文源名与产物路径无关）。
+$读取目录 = Join-Path ([System.IO.Path]::GetTempPath()) "cjk_dwarf_macho_tmp"
+if (Test-Path $读取目录) { [System.IO.Directory]::Delete($读取目录, $true) }
+New-Item -ItemType Directory -Force $读取目录 | Out-Null
 
 if (-not $路径 -or $路径.Count -eq 0) {
     $路径 = @("教程/第01课你好世界.java", "教程/第34课密封类.java")
@@ -54,8 +59,11 @@ foreach ($文件 in $文件们) {
         $失败 += "$名：产物非 Mach-O 64"
         continue
     }
-    $行转储 = & $dwarfdump --debug-line $macos 2>&1 | Out-String
-    $信息转储 = & $dwarfdump --debug-info $macos 2>&1 | Out-String
+    # M23：复制到纯 ASCII 路径再 dump（对齐 PE/ELF 检查，规避中文路径 ANSI 误读）。
+    $读取macos = Join-Path $读取目录 ("obj{0}.macos" -f $序号)
+    Copy-Item -LiteralPath $macos -Destination $读取macos -Force
+    $行转储 = & $dwarfdump --debug-line $读取macos 2>&1 | Out-String
+    $信息转储 = & $dwarfdump --debug-info $读取macos 2>&1 | Out-String
     if ($行转储 -match '第01课|第34课|\.java' -and $信息转储 -match 'DW_TAG_compile_unit') {
         $通过++
     } else {
@@ -68,6 +76,14 @@ foreach ($文件 in $文件们) {
             $行前 = ($行转储 -split "`n" | Where-Object { $_ -match '\.c|\.java|第|include_directories|file_names' } | Select-Object -First 6) -join ' | '
             Write-Output ("[debug-line 源名行] " + $行前.Substring(0, [Math]::Min(600, $行前.Length)))
             Write-Output ("[debug-info 前200] " + $信息转储.Substring(0, [Math]::Min(200, $信息转储.Length)).Replace("`n", ' '))
+            # M23：无过滤全量转储（不带 section 开关），判断是产物无 DWARF 还是 dump 口径不匹配。
+            $全转储 = & $dwarfdump $读取macos 2>&1 | Out-String
+            $全行 = ($全转储 -split "`n" | Where-Object { $_.Trim() -ne "" } | Select-Object -First 12) -join ' | '
+            Write-Output ("[dwarfdump 全量前12行] " + $全行.Substring(0, [Math]::Min(900, $全行.Length)))
+            # 检查 Mach-O 是否含 __DWARF 段（Apple clang 交叉编译时 DWARF 落此段）。
+            $段们 = & /usr/bin/objdump --macho --private-headers $读取macos 2>&1 | Out-String
+            $含段 = [bool]($段们 -match '__DWARF|__debug_info|__debug_line')
+            Write-Output ("[Mach-O段含DWARF] " + $含段)
             $script:DWARF诊断已打印 = $true
         }
     }
