@@ -449,11 +449,34 @@ function 链接可执行 {
             # M23：静态库用 --start-group/--end-group 包裹，消除 libc++abi/libc/libunwind
             # 互相引用时的顺序敏感（本机 lld 23 宽松、Ubuntu apt lld 严格，CI 曾报
             # __cxa_begin_catch 未定义；组内可反复解析符号，跨平台一致）。
+            # M23：链接参数经应答文件(@file)传给 clang，而非逐个 native 参数。
+            # 原因：本机 5.1 与 CI pwsh 7 的 native 参数展开行为不同（逗号/反斜杠/
+            # 空数组元素），同一参数数组两端不一致；应答文件由 clang 自行按 token 解析，
+            # 跨平台完全一致（本机已用 @file 验证符号可解析）。路径统一正斜杠。
             $muslLib正斜杠 = $muslLib.Replace('\', '/')
-            $输出 = & $clang "--target=$muslTarget" ("--sysroot=" + $muslSysroot.Replace('\', '/')) -nostdlib -fuse-ld=lld -static @asan链接参数 `
-                "$muslLib正斜杠/crt1.o" "$muslLib正斜杠/crti.o" `
-                $临时对象们 "-Wl,--start-group" $CXX链接库 "-L$muslLib正斜杠" -lc "-Wl,--end-group" `
-                "$muslLib正斜杠/crtn.o" -o $临时输出 2>&1
+            $临时对象正斜杠 = @($临时对象们 | ForEach-Object { $_.Replace('\', '/') })
+            $链接参数们 = @("--target=$muslTarget", ("--sysroot=" + $muslSysroot.Replace('\', '/'))) + `
+                @("-nostdlib", "-fuse-ld=lld", "-static") + @($asan链接参数) + `
+                @("$muslLib正斜杠/crt1.o", "$muslLib正斜杠/crti.o") + $临时对象正斜杠 + `
+                @("-Wl,--start-group") + @($CXX链接库) + `
+                @("-L$muslLib正斜杠", "-lc", "-Wl,--end-group") + `
+                @("$muslLib正斜杠/crtn.o", "-o", $临时输出.Replace('\', '/'))
+            $响应文件 = Join-Path $链接目录 "link.rsp"
+            [System.IO.File]::WriteAllLines($响应文件, [string[]]$链接参数们, (New-Object System.Text.UTF8Encoding($false)))
+            $输出 = & $clang ("@" + $响应文件.Replace('\', '/')) 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                # 失败诊断：打印 ABI 静态库实际落地状态，区分「未传参」与「库缺失/空」。
+                [Console]::Error.WriteLine("ELF 链接诊断：clang=" + ((& $clang --version 2>&1 | Select-Object -First 1) -join ''))
+                [Console]::Error.WriteLine("ELF 链接诊断：CXX链接库=" + ($CXX链接库 -join ' '))
+                foreach ($库名 in @('libc++abi.a', 'libunwind.a', 'liblzma.a')) {
+                    $库路径 = Join-Path $unwind库目录 $库名
+                    if (Test-Path $库路径) {
+                        [Console]::Error.WriteLine("ELF 链接诊断：$库名 = " + (Get-Item $库路径).Length + " bytes")
+                    } else {
+                        [Console]::Error.WriteLine("ELF 链接诊断：$库名 缺失")
+                    }
+                }
+            }
         } elseif ($目标Darwin) {
             # Mach-O：CI macOS runner 用系统 clang + SDK，clang++ 链接系统 libc++/libunwind。
             # 本机 Windows 无 macOS SDK，此分支只在 CI 执行（G7：CI 实跑待环境）。

@@ -101,8 +101,10 @@ _Static_assert(sizeof(jmp_buf) == 256, "jmp_buf 布局变化：LLVM 后端需同
 _Static_assert(sizeof(cjk_handler) == 272, "cjk_handler 布局变化：LLVM 后端需同步");
 _Static_assert(offsetof(cjk_handler, prev) == 256, "cjk_handler.prev 偏移变化");
 _Static_assert(offsetof(cjk_handler, exception) == 264, "cjk_handler.exception 偏移变化");
-#elif defined(__linux__) || defined(CJK_PLATFORM_LINUX)
-/* musl 1.2.5 x86_64：jmp_buf 200 字节，8 对齐；实测 handler 216/prev=200/exception=208。 */
+#elif CJK_PLATFORM_LINUX
+/* musl 1.2.5 x86_64：jmp_buf 200 字节，8 对齐；实测 handler 216/prev=200/exception=208。
+ * M23：必须用值判断而非 defined()——cjk_platform.h 三平台宏恒有定义（0/1），
+ * defined(CJK_PLATFORM_LINUX) 在 macOS 也为真，会误套 musl 布局断言（jmp_buf 148≠200）。 */
 _Static_assert(sizeof(jmp_buf) == 200, "musl jmp_buf 布局变化：LLVM 后端需同步");
 _Static_assert(sizeof(cjk_handler) == 216, "musl cjk_handler 布局变化：LLVM 后端需同步");
 _Static_assert(offsetof(cjk_handler, prev) == 200, "musl cjk_handler.prev 偏移变化");
