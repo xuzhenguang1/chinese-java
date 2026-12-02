@@ -149,7 +149,8 @@ $源码目录们 = @(
     (Join-Path $PSScriptRoot "前端\src"),
     (Join-Path $PSScriptRoot "中间表示\src"),
     (Join-Path $PSScriptRoot "后端C\src"),
-    (Join-Path $PSScriptRoot "后端LLVM\src")
+    (Join-Path $PSScriptRoot "后端LLVM\src"),
+    (Join-Path $PSScriptRoot "后端字节码\src")
 )
 $类目录 = Join-Path $根目录 "构建\原生\前端\classes"
 $编译标记 = Join-Path $类目录 ".已编译"
@@ -169,6 +170,10 @@ function 显示用法 {
     Write-Output "  .\cjc.ps1 原生 快照   <输出目录> [路径...]"
     Write-Output "  .\cjc.ps1 原生 中间   [路径...]"
     Write-Output "  .\cjc.ps1 原生 运行   [路径...]"
+    Write-Output "  .\cjc.ps1 原生 运行字节码 [.cjc 文件...]"
+    Write-Output "  .\cjc.ps1 原生 编译字节码 <源文件> <输出 .cjc>"
+    Write-Output "  .\cjc.ps1 原生 构建虚拟机"
+    Write-Output "  .\cjc.ps1 原生 运行虚拟机 [.cjc 文件...]"
     Write-Output "  .\cjc.ps1 原生 对拍   [路径...]"
     Write-Output "  .\cjc.ps1 原生 编译   <源文件> [-o <输出 exe>] [-无缓存]"
     Write-Output "  .\cjc.ps1 原生 llvm 编译 <源文件> [-o <输出 exe>]"
@@ -604,7 +609,7 @@ if ($子命令 -in @('-h', '--帮助', '帮助')) {
     显示用法
     exit 0
 }
-if ($子命令 -notin @('检查', '诊断', '分词', '语法', '语义', '语法树', '快照', '词表', '中间', '运行', '对拍', '编译', '对拍原生', 'llvm', '自举')) {
+if ($子命令 -notin @('检查', '诊断', '分词', '语法', '语义', '语法树', '快照', '词表', '中间', '运行', '运行字节码', '编译字节码', '运行虚拟机', '构建虚拟机', '对拍', '编译', '对拍原生', 'llvm', '自举')) {
     Write-Output "未知原生子命令：$子命令"
     显示用法
     exit 2
@@ -725,6 +730,45 @@ switch ($子命令) {
         }
         确保前端已编译
         运行前端 (@('运行', $根目录) + $绝对路径)
+        exit $LASTEXITCODE
+    }
+    '运行字节码' {
+        $绝对路径 = @(转绝对路径 $路径列表)
+        if ($绝对路径.Count -eq 0) {
+            Write-Output "用法：.\cjc.ps1 原生 运行字节码 <.cjc 文件...>"
+            exit 2
+        }
+        确保前端已编译
+        运行前端 (@('运行字节码', $根目录) + $绝对路径)
+        exit $LASTEXITCODE
+    }
+    '编译字节码' {
+        if ($参数.Count -lt 3) {
+            显示用法
+            exit 2
+        }
+        $源 = @(转绝对路径 @($参数[1]))[0]
+        $输出 = @(转绝对路径 @($参数[2]))[0]
+        确保前端已编译
+        运行前端 (@('编译字节码', $根目录, $源, $输出))
+        exit $LASTEXITCODE
+    }
+    '构建虚拟机' {
+        & (Join-Path $PSScriptRoot "虚拟机\构建虚拟机.ps1") -根目录 $根目录
+        exit $LASTEXITCODE
+    }
+    '运行虚拟机' {
+        $绝对路径 = @(转绝对路径 $路径列表)
+        if ($绝对路径.Count -eq 0) {
+            Write-Output "用法：.\cjc.ps1 原生 运行虚拟机 <.cjc 文件...>"
+            exit 2
+        }
+        $vmexe = Join-Path $根目录 "构建\字节码\cjc_vm.exe"
+        if (-not (Test-Path $vmexe)) {
+            Write-Output "未找到 cjc_vm.exe；请先运行 .\cjc.ps1 原生 构建虚拟机"
+            exit 2
+        }
+        & $vmexe @绝对路径
         exit $LASTEXITCODE
     }
     '对拍' {

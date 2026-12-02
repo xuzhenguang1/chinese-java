@@ -7,6 +7,9 @@ import 中文.原生.中间.中间打印器;
 import 中文.原生.中间.解释器;
 import 中文.原生.中间.解释器异常;
 import 中文.原生.中间.语义分析器;
+import 中文.原生.后端字节码.字节码异常;
+import 中文.原生.后端字节码.字节码生成器;
+import 中文.原生.后端字节码.字节码读取器;
 
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
@@ -63,6 +66,7 @@ public final class 前端主程序 {
                 }
                 case "中间" -> System.exit(打印中间代码(根目录, 词表数据, 取文件参数(参数, 2)));
                 case "运行" -> System.exit(运行(根目录, 词表数据, 取文件参数(参数, 2)));
+                case "运行字节码" -> System.exit(运行字节码(取文件参数(参数, 2)));
                 case "运行模块" -> {
                     // 参数：<入口源文件> <其他源文件...>
                     if (参数.length < 3) {
@@ -84,6 +88,13 @@ public final class 前端主程序 {
                         System.exit(2);
                     }
                     System.exit(编译LLVM(根目录, 词表数据, 参数[2], 参数[3]));
+                }
+                case "编译字节码" -> {
+                    if (参数.length < 4) {
+                        显示用法();
+                        System.exit(2);
+                    }
+                    System.exit(编译字节码(根目录, 词表数据, 参数[2], 参数[3]));
                 }
                 case "编译模块" -> {
                     // 参数：<输出 C> <入口源文件> <其他源文件...>
@@ -611,6 +622,74 @@ public final class 前端主程序 {
         return 成功 == 文件们.size() ? 0 : 1;
     }
 
+    /** M24 阶段1：源码 → 内存 MIR → `.cjc`，不经过 MIR 文本。 */
+    private static int 编译字节码(Path 根目录, 词表 词表, String 源文件, String 输出字节码) {
+        Path 路径 = Paths.get(源文件);
+        if (!路径.isAbsolute()) {
+            路径 = Paths.get(".").toAbsolutePath().normalize().resolve(源文件).normalize();
+        }
+        诊断 诊断 = new 诊断();
+        中间代码.程序 程序;
+        try {
+            程序 = 分析程序(根目录, 路径, 词表, 诊断);
+        } catch (IOException 异常) {
+            System.err.println("错误：读取源文件失败 " + 异常.getMessage());
+            return 2;
+        }
+        if (程序 == null) {
+            return 1;
+        }
+        try {
+            byte[] 字节 = new 字节码生成器(程序).生成();
+            Path 输出 = Paths.get(输出字节码).toAbsolutePath().normalize();
+            if (输出.getParent() != null) {
+                Files.createDirectories(输出.getParent());
+            }
+            Files.write(输出, 字节);
+            System.out.println("已生成字节码：" + 输出);
+            return 0;
+        } catch (字节码异常 异常) {
+            System.err.println("错误 字节码：" + 异常.getMessage());
+            return 1;
+        } catch (IOException 异常) {
+            System.err.println("错误：写入字节码文件失败 " + 异常.getMessage());
+            return 2;
+        }
+    }
+
+    /** M24 阶段1：`.cjc` → 内存 MIR → 现有解释器；语义逻辑与 `运行` 一路完全相同。 */
+    private static int 运行字节码(List<String> 文件参数) {
+        List<Path> 文件们;
+        try {
+            文件们 = 收集文件(Paths.get(".").toAbsolutePath().normalize(), 文件参数);
+        } catch (IOException 异常) {
+            System.err.println("错误 运行字节码：" + 异常.getMessage());
+            return 2;
+        }
+        int 成功 = 0;
+        for (Path 路径 : 文件们) {
+            try {
+                中间代码.程序 程序 = 字节码读取器.读取(路径);
+                int 退出码 = new 解释器(程序, System.out).运行();
+                if (退出码 != 0) {
+                    System.err.println("错误 运行：" + 路径.getFileName() + " 退出码 " + 退出码);
+                    continue;
+                }
+            } catch (字节码异常 | IOException 异常) {
+                System.err.println("错误 运行字节码：" + 异常.getMessage());
+                continue;
+            } catch (解释器异常 异常) {
+                System.err.println("错误 运行：" + 异常.getMessage());
+                continue;
+            }
+            成功++;
+        }
+        if (文件们.size() > 1) {
+            System.out.println("运行：" + 成功 + "/" + 文件们.size() + " 成功");
+        }
+        return 成功 == 文件们.size() ? 0 : 1;
+    }
+
     private static int 编译C(Path 根目录, 词表 词表, String 源文件, String 输出C) {
         Path 路径 = Paths.get(源文件);
         if (!路径.isAbsolute()) {
@@ -975,9 +1054,11 @@ public final class 前端主程序 {
         System.out.println("  前端主程序 快照 <根目录> <输出目录> <文件或目录...>");
         System.out.println("  前端主程序 中间 <根目录> <文件或目录...>");
         System.out.println("  前端主程序 运行 <根目录> <文件或目录...>");
+        System.out.println("  前端主程序 运行字节码 <根目录> <.cjc 文件...>");
         System.out.println("  前端主程序 运行模块 <根目录> <入口源文件> <其他源文件...>");
         System.out.println("  前端主程序 编译 <根目录> <源文件> <输出 C 文件>");
         System.out.println("  前端主程序 编译LLVM <根目录> <源文件> <输出 LLVM IR 文件>");
+        System.out.println("  前端主程序 编译字节码 <根目录> <源文件> <输出 .cjc 文件>");
         System.out.println("  前端主程序 编译模块 <根目录> <输出 C> <入口源文件> <其他源文件...>");
         System.out.println("  前端主程序 编译模块LLVM <根目录> <输出 IR> <入口源文件> <其他源文件...>");
     }
