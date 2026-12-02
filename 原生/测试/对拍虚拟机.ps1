@@ -53,6 +53,29 @@ function 读取文本([string]$文件) {
     return [System.IO.File]::ReadAllText($文件, [System.Text.Encoding]::UTF8)
 }
 
+# 差异白名单（与对拍字节码.ps1 共用同一份口径，如第29课随机整数源）
+$白名单 = @()
+$白名单文件 = Join-Path $PSScriptRoot "差异白名单.txt"
+if (Test-Path $白名单文件) {
+    $白名单 = @(Get-Content $白名单文件 -Encoding UTF8 |
+        Where-Object { $_.Trim() -ne "" -and -not $_.TrimStart().StartsWith("#") })
+}
+
+function 归一化文本([string]$文件) {
+    $行们 = @((读取文本 $文件) -split "\r?\n")
+    for ($i = 0; $i -lt $行们.Count; $i++) {
+        foreach ($式 in $白名单) {
+            if ($行们[$i] -match $式) { $行们[$i] = "__白名单__"; break }
+        }
+    }
+    return ($行们 -join "`n")
+}
+
+function 白名单相同([string]$甲路径, [string]$乙路径) {
+    if ($白名单.Count -eq 0) { return $false }
+    return ((归一化文本 $甲路径) -ceq (归一化文本 $乙路径))
+}
+
 function 相同字节([string]$甲路径, [string]$乙路径) {
     if (-not (Test-Path $甲路径) -or -not (Test-Path $乙路径)) { return $false }
     $甲 = [System.IO.File]::ReadAllBytes($甲路径)
@@ -93,10 +116,12 @@ foreach ($文件 in $文件们) {
     $VM码 = $LASTEXITCODE
 
     $同输出 = 相同字节 $直接出 $VM出
-    if ($同输出 -and $直接码 -eq $VM码) {
+    $命中白名单 = $false
+    if (-not $同输出 -and $直接码 -eq $VM码) { $命中白名单 = 白名单相同 $直接出 $VM出 }
+    if (($同输出 -or $命中白名单) -and $直接码 -eq $VM码) {
         $通过++
         $字节数 = (Get-Item $字节码路径).Length
-        Write-Output ("通过  {0}  .cjc {1} 字节，退出码 {2}" -f $名, $字节数, $直接码)
+        Write-Output ("通过  {0}  .cjc {1} 字节，退出码 {2}{3}" -f $名, $字节数, $直接码, $(if ($命中白名单) { "（白名单）" } else { "" }))
         continue
     }
 

@@ -321,8 +321,85 @@ static vm_object *新对象(vm_class *类) {
     return 对象;
 }
 
+/* 抛出运行时异常对象：构造类名对应的 vm_object，写「消息」字段，置信号4。
+   对齐解释器 新建异常(类名, 消息) + throw new 脚本异常。 */
+static void 抛运行时异常(vm_machine *机, const char *类名, const char *消息) {
+    vm_class *类 = 找类(机, 类名);
+    if (!类) { fprintf(stderr, "运行错误：未知异常类「%s」。\n", 类名); exit(1); }
+    vm_object *对象 = 新对象(类);
+    vm_value 值 = vm_ref(VM_V_OBJ, 对象);
+    if (消息) 写字段(值, "消息", vm_str(utf8到字符串(消息)));
+    机->异常对象 = 对象;
+    机->信号值 = 值;
+    机->信号 = 4;
+}
+
 /* 前置声明：文本化需要回调对象的 转文本 方法；调用逻辑定义在文件后部。 */
 static vm_value 调用方法(vm_machine *机, vm_method *方法, vm_value 这, vm_value *实参, int 实参数);
+
+/* ---------- 函数对象 / 流（VM 内闭环） ----------
+   λ 与方法引用被语义分析器合成成带「调用」方法的匿名类对象（__λN）。
+   VM 用 vm_array 承载流元素（kind=VM_V_STREAM，u.p 指向 vm_array），
+   在 VM 内直接实现流算子，避免与运行时 cjk_object* 回调 ABI 混用。 */
+/* 对象从 cjk 容器取回后 kind 会是 VM_V_REF(8)；通过「类指针是否在程序类表」验证
+   其实际是 vm_object*，重标记为 VM_V_OBJ，否则实例方法调用会误走内建回退。 */
+static vm_value 还原对象(vm_machine *机, vm_value 值) {
+    if (值.kind != VM_V_REF || !值.u.p) return 值;
+    vm_object *对象 = (vm_object *)值.u.p;
+    /* 保守验证：类指针非空，且指向程序类表中的某个类 */
+    vm_class *类 = 对象->类;
+    if (!类) return 值;
+    for (int i = 0; i < 机->程序->类数; i++) {
+        if (机->程序->类[i] == 类) { 值.kind = VM_V_OBJ; return 值; }
+    }
+    return 值;
+}
+
+static vm_value 调用函数对象(vm_machine *机, vm_value 函数, vm_value *实参, int 数) {
+    函数 = 还原对象(机, 函数);
+    if (函数.kind != VM_V_OBJ || !函数.u.p) return vm_null();
+    vm_object *对象 = (vm_object *)函数.u.p;
+    vm_method *方法 = 找方法分(对象->类, "调用", 实参, 数);
+    if (!方法) {
+        /* 参数数可能不等，退化为按名字找第一个「调用」 */
+        for (int i = 0; i < 对象->类->方法数; i++) {
+            if (strcmp(对象->类->方法[i]->名, "调用") == 0) { 方法 = 对象->类->方法[i]; break; }
+        }
+    }
+    if (!方法) return vm_null();
+    return 调用方法(机, 方法, 函数, 实参, 数);
+}
+
+static vm_value 流从清单(vm_machine *机, vm_value 容器, int 容器种类) {
+    cjk_object *对象 = (cjk_object *)容器.u.p;
+    int 长 = 0;
+    if (容器种类 == VM_V_LIST) 长 = cjk_list_size(对象);
+    else if (容器种类 == VM_V_SET) 长 = cjk_set_size(对象);
+    else if (容器种类 == VM_V_MAP) 长 = cjk_map_size(对象);
+    vm_array *流 = (vm_array *)calloc(1, sizeof(vm_array));
+    流->长度 = 长; 流->元素类型 = VM_B_整数;
+    流->值 = (vm_value *)calloc((size_t)(长 > 0 ? 长 : 1), sizeof(vm_value));
+    if (容器种类 == VM_V_LIST || 容器种类 == VM_V_SET) {
+        for (int i = 0; i < 长; i++) {
+            cjk_value 项 = (容器种类 == VM_V_LIST)
+                ? cjk_list_get(对象, i, 机->当前行) : cjk_set_get(对象, i, 机->当前行);
+            流->值[i] = vm_从cjk(项);
+        }
+    } else if (容器种类 == VM_V_MAP) {
+        cjk_object *键集 = cjk_map_keys(对象);
+        for (int i = 0; i < 长; i++) 流->值[i] = vm_从cjk(cjk_set_get(键集, i, 机->当前行));
+    }
+    return vm_ref(VM_V_STREAM, 流);
+}
+
+static vm_value 流收清单(vm_value 流) {
+    vm_array *数组 = (vm_array *)流.u.p;
+    cjk_value *项 = (cjk_value *)calloc((size_t)(数组->长度 > 0 ? 数组->长度 : 1), sizeof(cjk_value));
+    for (int i = 0; i < 数组->长度; i++) 项[i] = vm_转cjk(数组->值[i]);
+    cjk_object *果 = cjk_list_from(数组->长度, 项);
+    free(项);
+    return vm_ref(VM_V_LIST, 果);
+}
 
 /* ---------- 值转换与文本化 ---------- */
 
@@ -375,8 +452,48 @@ char *vm_到文本(vm_machine *机, vm_value 值) {
             if (!串) return strdup("null");
             return utf16到utf8(串->data, 串->len);
         }
-        case VM_V_LIST: case VM_V_SET: case VM_V_MAP: case VM_V_BUILDER:
-        case VM_V_PATH: case VM_V_OPT: case VM_V_STREAM: case VM_V_REF: {
+        case VM_V_REF: {
+            /* cjk 容器取回的 VM 对象（如枚举键）：还原后按对象文本化。 */
+            vm_value 还原 = 还原对象(机, 值);
+            if (还原.kind == VM_V_OBJ) {
+                vm_value 枚举名 = 读字段(还原, "__枚举名");
+                if (枚举名.kind == VM_V_STR) {
+                    cjk_string *串 = (cjk_string *)枚举名.u.p;
+                    return utf16到utf8(串->data, 串->len);
+                }
+            }
+            cjk_string *串 = cjk_value_to_string(vm_转cjk(值));
+            if (!串) return strdup("null");
+            return utf16到utf8(串->data, 串->len);
+        }
+        case VM_V_MAP: {
+            /* VM 对象作键时运行时的 to_string 无法识别，需在 VM 内逐项格式化。 */
+            cjk_object *图 = (cjk_object *)值.u.p;
+            int 长 = cjk_map_size(图);
+            cjk_object *键集 = cjk_map_keys(图);
+            size_t 容量 = 2;
+            char **键串 = (char **)calloc((size_t)(长 > 0 ? 长 : 1), sizeof(char *));
+            char **值串 = (char **)calloc((size_t)(长 > 0 ? 长 : 1), sizeof(char *));
+            for (int i = 0; i < 长; i++) {
+                vm_value 键 = 还原对象(机, vm_从cjk(cjk_set_get(键集, i, 机->当前行)));
+                键串[i] = vm_到文本(机, 键);
+                vm_value 值项 = 还原对象(机, vm_从cjk(cjk_map_get(图, vm_转cjk(键))));
+                值串[i] = vm_到文本(机, 值项);
+                容量 += strlen(键串[i]) + strlen(值串[i]) + 2;
+            }
+            char *合 = (char *)calloc(容量 + 1, 1);
+            strcpy(合, "{");
+            for (int i = 0; i < 长; i++) {
+                if (i > 0) strcat(合, ", ");
+                strcat(合, 键串[i]); strcat(合, "="); strcat(合, 值串[i]);
+                free(键串[i]); free(值串[i]);
+            }
+            strcat(合, "}");
+            free(键串); free(值串);
+            return 合;
+        }
+        case VM_V_LIST: case VM_V_SET: case VM_V_BUILDER:
+        case VM_V_PATH: case VM_V_OPT: case VM_V_STREAM: {
             /* 运行时容器/对象：交给 cjk_value_to_string（清单/字典/集都有 to_string 钩子）。 */
             cjk_string *串 = cjk_value_to_string(vm_转cjk(值));
             if (!串) return strdup("null");
@@ -537,7 +654,7 @@ static vm_value 二元(vm_machine *机, vm_node *节点) {
         if (strcmp(运算符, "+") == 0) return 是长 ? vm_i64(a + b) : vm_i32((int32_t)(a + b));
         if (strcmp(运算符, "-") == 0) return 是长 ? vm_i64(a - b) : vm_i32((int32_t)(a - b));
         if (strcmp(运算符, "*") == 0) return 是长 ? vm_i64(a * b) : vm_i32((int32_t)(a * b));
-        if (b == 0) { fprintf(stderr, "运行错误：除数为零。\n"); exit(1); }
+        if (b == 0) { 抛运行时异常(机, "算术异常", "/ by zero"); return vm_i32(0); }
         if (strcmp(运算符, "/") == 0) return 是长 ? vm_i64(a / b) : vm_i32((int32_t)(a / b));
         return 是长 ? vm_i64(a % b) : vm_i32((int32_t)(a % b));
     }
@@ -580,13 +697,18 @@ vm_value vm_求值(vm_machine *机, vm_node *节点) {
         }
         case VMN_常量: return 常量值(机, 节点);
         case VMN_变量读: return 读变量(机, 节点->甲);
-        case VMN_字段读: return 读字段(vm_求值(机, 节点->子1), 节点->甲);
+        case VMN_字段读: return 读字段(还原对象(机, vm_求值(机, 节点->子1)), 节点->甲);
         case VMN_数组读: {
             vm_value 数组值 = vm_求值(机, 节点->子1);
             if (数组值.kind != VM_V_ARRAY) { fprintf(stderr, "运行错误：不是数组。\n"); exit(1); }
             vm_array *数组 = (vm_array *)数组值.u.p;
             int 下标 = vm_到整数(机, vm_求值(机, 节点->子2));
-            if (下标 < 0 || 下标 >= 数组->长度) { fprintf(stderr, "运行错误：数组下标越界。\n"); exit(1); }
+            if (下标 < 0 || 下标 >= 数组->长度) {
+                char 消息[128];
+                snprintf(消息, sizeof(消息), "Index %d out of bounds for length %d", 下标, 数组->长度);
+                抛运行时异常(机, "数组越界异常", 消息);
+                return vm_null();
+            }
             return 数组->值[下标];
         }
         case VMN_数组长度: {
@@ -617,7 +739,7 @@ vm_value vm_求值(vm_machine *机, vm_node *节点) {
             vm_value 值 = vm_转换(机, 节点->类型, vm_求值(机, 节点->子2));
             vm_node *左 = 节点->子1;
             if (左->op == VMN_变量读) { 写变量(机, 左->甲, 值); return 值; }
-            if (左->op == VMN_字段读) { 写字段(vm_求值(机, 左->子1), 左->甲, 值); return 值; }
+            if (左->op == VMN_字段读) { 写字段(还原对象(机, vm_求值(机, 左->子1)), 左->甲, 值); return 值; }
             if (左->op == VMN_静态字段读) {
                 char 键[512]; snprintf(键, sizeof(键), "%s.%s", 左->甲, 左->乙);
                 写静态(机, 键, 值); return 值;
@@ -739,6 +861,7 @@ static vm_value 内建(vm_machine *机, vm_node *节点) {
     }
     if (strcmp(名, "长度") == 0) {
         vm_value 接收 = 节点->子1 ? vm_求值(机, 节点->子1) : vm_求值(机, 节点->子列表[0]);
+        if (接收.kind == VM_V_NULL) { 抛运行时异常(机, "空指针异常", NULL); return vm_i32(0); }
         if (接收.kind == VM_V_STR) return vm_i32(((cjk_string *)接收.u.p)->len);
         return vm_i32(0);
     }
@@ -814,6 +937,15 @@ static vm_value 内建(vm_machine *机, vm_node *节点) {
     }
     if (strcmp(名, "清单含有") == 0 || strcmp(名, "含有") == 0) {
         vm_value 容 = 接收或首参();
+        /* 「含有」是共享糖：文本走字符串分支，清单/集才在此处理。 */
+        if (容.kind == VM_V_STR || 容.kind == VM_V_NULL) {
+            if (容.kind == VM_V_NULL) return vm_bool(0);
+            char *甲 = utf16到utf8(((cjk_string *)容.u.p)->data, ((cjk_string *)容.u.p)->len);
+            char *乙 = vm_到文本(机, 实参(0));
+            int 果 = strstr(甲, 乙) != NULL;
+            free(甲); free(乙); return vm_bool(果);
+        }
+        if (容.kind != VM_V_LIST && 容.kind != VM_V_SET) return vm_bool(0);
         return vm_bool(cjk_list_contains((cjk_object *)容.u.p, vm_转cjk(实参(0))));
     }
     if (strcmp(名, "清单找下标") == 0 || strcmp(名, "找下标") == 0) {
@@ -859,7 +991,7 @@ static vm_value 内建(vm_machine *机, vm_node *节点) {
         return vm_ref(VM_V_SET, cjk_map_keys((cjk_object *)接收或首参().u.p));
     }
     if (strcmp(名, "字典值集合") == 0 || strcmp(名, "值集合") == 0) {
-        return vm_ref(VM_V_LIST, cjk_map_values((cjk_object *)接收或首参().u.p));
+        return vm_ref(VM_V_SET, cjk_map_values((cjk_object *)接收或首参().u.p));
     }
 
     /* --- 字符串 --- */
@@ -871,8 +1003,25 @@ static vm_value 内建(vm_machine *机, vm_node *节点) {
         return vm_str(果);
     }
     if (strcmp(名, "字符串拼接") == 0 || strcmp(名, "拼接") == 0) {
+        vm_value 第二 = 实参(1);
+        /* 字符串.拼接(分隔符, 数组) = String.join：按分隔符连接数组元素。 */
+        if (strcmp(名, "字符串拼接") == 0 && 第二.kind == VM_V_ARRAY) {
+            char *分隔 = vm_到文本(机, 实参(0));
+            vm_array *数组 = (vm_array *)第二.u.p;
+            size_t 容量 = 1;
+            char **段 = (char **)calloc((size_t)(数组->长度 > 0 ? 数组->长度 : 1), sizeof(char *));
+            for (int i = 0; i < 数组->长度; i++) { 段[i] = vm_到文本(机, 数组->值[i]); 容量 += strlen(段[i]) + strlen(分隔); }
+            char *合 = (char *)calloc(容量 + 1, 1);
+            for (int i = 0; i < 数组->长度; i++) {
+                if (i > 0) strcat(合, 分隔);
+                strcat(合, 段[i]); free(段[i]);
+            }
+            free(段); free(分隔);
+            vm_value 果 = vm_str(utf8到字符串(合));
+            free(合); return 果;
+        }
         char *甲 = vm_到文本(机, 实参(0));
-        char *乙 = vm_到文本(机, 实参(1));
+        char *乙 = vm_到文本(机, 第二);
         size_t 长 = strlen(甲) + strlen(乙) + 1;
         char *合 = (char *)malloc(长);
         strcpy(合, 甲); strcat(合, 乙);
@@ -1003,16 +1152,17 @@ static vm_value 内建(vm_machine *机, vm_node *节点) {
     if (strcmp(名, "集取出") == 0) {
         return vm_从cjk(cjk_set_get((cjk_object *)接收或首参().u.p, vm_到整数(机, 实参(0)), 机->当前行));
     }
-    if (strcmp(名, "清单流") == 0 || strcmp(名, "集流") == 0) {
+    if (strcmp(名, "清单流") == 0 || strcmp(名, "集流") == 0 || strcmp(名, "映射流") == 0) {
         vm_value 容 = 接收或首参();
-        if (容.kind == VM_V_LIST) return vm_ref(VM_V_STREAM, cjk_list_stream((cjk_object *)容.u.p));
-        if (容.kind == VM_V_SET) return vm_ref(VM_V_STREAM, cjk_set_stream((cjk_object *)容.u.p));
-        if (容.kind == VM_V_MAP) return vm_ref(VM_V_STREAM, cjk_map_stream((cjk_object *)容.u.p));
+        if (容.kind == VM_V_LIST || 容.kind == VM_V_SET || 容.kind == VM_V_MAP)
+            return 流从清单(机, 容, 容.kind);
+        /* 已经是 VM 流：直接返回 */
+        if (容.kind == VM_V_STREAM) return 容;
         return vm_null();
     }
     if (strcmp(名, "随机") == 0) {
-        int 上 = vm_到整数(机, 实参(0));
-        return vm_i32(cjk_random_int(上, 机->当前行));
+        /* 算术.随机() = Math.random()：无参，返回 [0,1) 双浮点。 */
+        return vm_f64((double)rand() / ((double)RAND_MAX + 1.0));
     }
     if (strcmp(名, "新建构建器") == 0) return vm_ref(VM_V_BUILDER, cjk_builder_new());
     if (strcmp(名, "构建器追加") == 0 || strcmp(名, "追加") == 0) {
@@ -1081,14 +1231,91 @@ static vm_value 内建(vm_machine *机, vm_node *节点) {
         double 指 = vm_到双浮点(机, 实参(1));
         return vm_f64(pow(底, 指));
     }
-    if (strcmp(名, "流过滤") == 0 || strcmp(名, "流变换") == 0) {
-        /* Java 侧 λ 回调尚未桥接：返回原流（语义近似，G7 标注）。 */
-        return 接收或首参();
+    if (strcmp(名, "流过滤") == 0 || strcmp(名, "流变换") == 0 || strcmp(名, "流遍历") == 0) {
+        vm_value 流 = 接收或首参();
+        if (流.kind != VM_V_STREAM) return 流;
+        vm_array *源 = (vm_array *)流.u.p;
+        vm_value 函数 = 实参(0);
+        int 是过滤 = strcmp(名, "流过滤") == 0;
+        int 是遍历 = strcmp(名, "流遍历") == 0;
+        vm_array *果 = (vm_array *)calloc(1, sizeof(vm_array));
+        果->元素类型 = 源->元素类型;
+        果->值 = (vm_value *)calloc((size_t)(源->长度 > 0 ? 源->长度 : 1), sizeof(vm_value));
+        int 数 = 0;
+        for (int i = 0; i < 源->长度; i++) {
+            vm_value 一[1] = { 源->值[i] };
+            vm_value 调 = 调用函数对象(机, 函数, 一, 1);
+            if (机->信号) return vm_null();
+            if (是遍历) continue;
+            if (是过滤) { if (vm_真值(机, 调)) 果->值[数++] = 源->值[i]; }
+            else 果->值[数++] = 调;
+        }
+        果->长度 = 是遍历 ? 0 : 数;
+        return vm_ref(VM_V_STREAM, 果);
     }
-    if (strcmp(名, "流收集清单") == 0) return 接收或首参();
+    if (strcmp(名, "流收集清单") == 0) {
+        vm_value 流 = 接收或首参();
+        return 流.kind == VM_V_STREAM ? 流收清单(流) : 流;
+    }
     if (strcmp(名, "流收集集") == 0) {
-        cjk_object *流 = (cjk_object *)接收或首参().u.p;
-        return vm_ref(VM_V_SET, cjk_stream_collect_set(流));
+        vm_value 流 = 接收或首参();
+        if (流.kind != VM_V_STREAM) return 流;
+        vm_array *数组 = (vm_array *)流.u.p;
+        cjk_value *项 = (cjk_value *)calloc((size_t)(数组->长度 > 0 ? 数组->长度 : 1), sizeof(cjk_value));
+        int 数 = 0;
+        for (int i = 0; i < 数组->长度; i++) {
+            int 重复 = 0;
+            for (int j = 0; j < 数; j++) if (cjk_value_equal(项[j], vm_转cjk(数组->值[i]))) { 重复 = 1; break; }
+            if (!重复) 项[数++] = vm_转cjk(数组->值[i]);
+        }
+        cjk_object *果 = cjk_set_from(数, 项); free(项);
+        return vm_ref(VM_V_SET, 果);
+    }
+    if (strcmp(名, "流收集拼接") == 0) {
+        vm_value 流 = 接收或首参();
+        if (流.kind != VM_V_STREAM) return vm_str(utf8到字符串(""));
+        vm_array *数组 = (vm_array *)流.u.p;
+        /* 实参0 是收集器对象（收集器.拼接("、")），读其「分隔」字段；无则空串。 */
+        char *分隔 = strdup("");
+        if (节点->子数 > 0) {
+            vm_value 收 = 实参(0);
+            if (收.kind == VM_V_STR) { free(分隔); 分隔 = vm_到文本(机, 收); }
+            else if (收.kind == VM_V_OBJ) {
+                vm_value 分 = 读字段(收, "分隔");
+                if (分.kind == VM_V_STR) { free(分隔); 分隔 = vm_到文本(机, 分); }
+            } else if (收.kind == VM_V_REF || 收.kind == VM_V_STREAM) {
+                /* 收集器.拼接 返回 cjk_object*，用运行时 API 取分隔符 */
+                cjk_string *串 = cjk_collector_separator((cjk_object *)收.u.p);
+                if (串) { free(分隔); 分隔 = utf16到utf8(串->data, 串->len); }
+            }
+        }
+        size_t 容量 = 1;
+        char **段 = (char **)calloc((size_t)(数组->长度 > 0 ? 数组->长度 : 1), sizeof(char *));
+        for (int i = 0; i < 数组->长度; i++) { 段[i] = vm_到文本(机, 数组->值[i]); 容量 += strlen(段[i]) + strlen(分隔); }
+        char *合 = (char *)calloc(容量 + 1, 1);
+        for (int i = 0; i < 数组->长度; i++) {
+            if (i > 0) strcat(合, 分隔);
+            strcat(合, 段[i]); free(段[i]);
+        }
+        free(段); free(分隔);
+        vm_value 果 = vm_str(utf8到字符串(合)); free(合); return 果;
+    }
+    if (strcmp(名, "流找首个") == 0) {
+        vm_value 流 = 接收或首参();
+        if (流.kind != VM_V_STREAM) return vm_ref(VM_V_OPT, cjk_optional_empty());
+        vm_array *数组 = (vm_array *)流.u.p;
+        return vm_ref(VM_V_OPT, 数组->长度 > 0
+                ? cjk_optional_of(vm_转cjk(数组->值[0])) : cjk_optional_empty());
+    }
+    if (strcmp(名, "流元素数") == 0) {
+        vm_value 流 = 接收或首参();
+        return vm_i32(流.kind == VM_V_STREAM ? ((vm_array *)流.u.p)->长度 : 0);
+    }
+    if (strcmp(名, "收集器清单") == 0) return vm_ref(VM_V_REF, cjk_collector_list());
+    if (strcmp(名, "收集器拼接") == 0) {
+        char *分隔 = vm_到文本(机, 实参(0));
+        cjk_string *串 = utf8到字符串(分隔); free(分隔);
+        return vm_ref(VM_V_REF, cjk_collector_join(串));
     }
 
     if (strcmp(名, "是空白") == 0) {
@@ -1106,8 +1333,38 @@ static vm_value 内建(vm_machine *机, vm_node *节点) {
     }
     if (strcmp(名, "清单整理") == 0 || strcmp(名, "集合排序") == 0 || strcmp(名, "整理") == 0) {
         vm_value 容 = 接收或首参();
-        /* 带自定义比较器（λ 回调）时 VM 尚未桥接函数对象：不排序，保留原序避免崩溃（G7 标注）。 */
-        if (节点->子数 == 0 && 容.kind == VM_V_LIST) cjk_list_sort((cjk_object *)容.u.p);
+        if (容.kind != VM_V_LIST) return vm_null();
+        cjk_object *表 = (cjk_object *)容.u.p;
+        int 长 = cjk_list_size(表);
+
+        /* 自定义比较器：实参(0) 为比较器对象（VM_V_STREAM 包 vm_array），调函数对象比较。 */
+        vm_value 比较器 = 节点->子数 > 0 ? 实参(0) : vm_null();
+        if (比较器.kind == VM_V_STREAM && 比较器.u.p) {
+            vm_array *包 = (vm_array *)比较器.u.p;
+            vm_value 函 = 包->值[0];
+            int 反序 = 包->长度 >= 2;
+            /* 取出元素到 vm_value 数组 */
+            vm_value *元 = (vm_value *)calloc((size_t)(长 > 0 ? 长 : 1), sizeof(vm_value));
+            for (int i = 0; i < 长; i++) 元[i] = vm_从cjk(cjk_list_get(表, i, 机->当前行));
+            /* 冒泡排序：比较函数返回提取的键，按键值大小排列 */
+            for (int i = 0; i < 长; i++) {
+                for (int j = i + 1; j < 长; j++) {
+                    vm_value 甲[1] = { 元[i] }, 乙[1] = { 元[j] };
+                    vm_value 键甲 = 调用函数对象(机, 函, 甲, 1);
+                    if (机->信号) { free(元); return vm_null(); }
+                    vm_value 键乙 = 调用函数对象(机, 函, 乙, 1);
+                    if (机->信号) { free(元); return vm_null(); }
+                    int 大 = cjk_value_compare(vm_转cjk(键甲), vm_转cjk(键乙)) > 0;
+                    if (反序) 大 = !大 && cjk_value_compare(vm_转cjk(键甲), vm_转cjk(键乙)) != 0;
+                    if (大) { vm_value 临 = 元[i]; 元[i] = 元[j]; 元[j] = 临; }
+                }
+            }
+            for (int i = 0; i < 长; i++) cjk_list_set(表, i, vm_转cjk(元[i]), 机->当前行);
+            free(元);
+            return vm_null();
+        }
+        /* 无比较器：自然排序 */
+        if (节点->子数 == 0) cjk_list_sort(表);
         return vm_null();
     }
     if (strcmp(名, "流收集清单") == 0) {
@@ -1116,6 +1373,71 @@ static vm_value 内建(vm_machine *机, vm_node *节点) {
         (void)一;
         return 接收或首参();
     }
+    /* --- 可选值 --- */
+    if (strcmp(名, "可选值空") == 0) return vm_ref(VM_V_OPT, cjk_optional_empty());
+    if (strcmp(名, "可选值装入") == 0 || strcmp(名, "可选值of") == 0)
+        return vm_ref(VM_V_OPT, cjk_optional_of(vm_转cjk(实参(0))));
+    if (strcmp(名, "可选值或") == 0) {
+        vm_value 接 = 接收或首参();
+        if (接.kind != VM_V_OPT) return 实参(0);
+        return vm_从cjk(cjk_optional_or((cjk_object *)接.u.p, vm_转cjk(实参(0))));
+    }
+    if (strcmp(名, "可选值是空") == 0 || strcmp(名, "可选值存在") == 0) {
+        vm_value 接 = 接收或首参();
+        if (接.kind != VM_V_OPT) return vm_bool(strcmp(名, "可选值是空") == 0);
+        int 空 = cjk_optional_is_empty((cjk_object *)接.u.p);
+        return vm_bool(strcmp(名, "可选值是空") == 0 ? 空 : !空);
+    }
+    if (strcmp(名, "可选值取出") == 0) {
+        vm_value 接 = 接收或首参();
+        return 接.kind == VM_V_OPT
+            ? vm_从cjk(cjk_optional_get((cjk_object *)接.u.p, 机->当前行)) : vm_null();
+    }
+    if (strcmp(名, "可选值存在时") == 0) {
+        vm_value 接 = 接收或首参();
+        if (接.kind != VM_V_OPT || cjk_optional_is_empty((cjk_object *)接.u.p)) return vm_null();
+        vm_value 值 = vm_从cjk(cjk_optional_get((cjk_object *)接.u.p, 机->当前行));
+        vm_value 一[1] = { 值 };
+        return 调用函数对象(机, 实参(0), 一, 1);
+    }
+
+    /* --- 字典遍历（键值两参 λ） --- */
+    if (strcmp(名, "字典遍历") == 0 || strcmp(名, "遍历") == 0) {
+        vm_value 容 = 接收或首参();
+        if (容.kind != VM_V_MAP) return vm_null();
+        cjk_object *图 = (cjk_object *)容.u.p;
+        int 长 = cjk_map_size(图);
+        cjk_object *键集 = cjk_map_keys(图);
+        vm_value 函数 = 实参(0);
+        for (int i = 0; i < 长; i++) {
+            vm_value 键 = vm_从cjk(cjk_set_get(键集, i, 机->当前行));
+            vm_value 值 = vm_从cjk(cjk_map_get(图, vm_转cjk(键)));
+            vm_value 两[2] = { 键, 值 };
+            (void)调用函数对象(机, 函数, 两, 2);
+            if (机->信号) return vm_null();
+        }
+        return vm_null();
+    }
+
+    /* --- 比较器：按整数(函数对象) → VM 内比较器对象（u.p=vm_array[函数]） --- */
+    if (strcmp(名, "比较器按整数") == 0 || strcmp(名, "按整数") == 0) {
+        vm_array *包 = (vm_array *)calloc(1, sizeof(vm_array));
+        包->长度 = 1; 包->元素类型 = VM_B_整数;
+        包->值 = (vm_value *)calloc(1, sizeof(vm_value));
+        包->值[0] = 实参(0);
+        return vm_ref(VM_V_STREAM, 包);  /* 借用 STREAM 标记承载比较器，语义由整理分支识别 */
+    }
+    if (strcmp(名, "比较器反序") == 0 || strcmp(名, "反序") == 0) {
+        /* 反序：包成新数组，长度位标记反序（长度=2，值[1]=原比较器） */
+        vm_value 接 = 接收或首参();
+        vm_array *原 = (vm_array *)接.u.p;
+        vm_array *包 = (vm_array *)calloc(1, sizeof(vm_array));
+        包->长度 = 2; 包->元素类型 = VM_B_整数;
+        包->值 = (vm_value *)calloc(2, sizeof(vm_value));
+        包->值[0] = 原->值[0]; 包->值[1] = 接;
+        return vm_ref(VM_V_STREAM, 包);
+    }
+
     if (strcmp(名, "整数值") == 0 || strcmp(名, "整数包装") == 0
         || strcmp(名, "长整数值") == 0 || strcmp(名, "双浮点值") == 0
         || strcmp(名, "布尔值") == 0 || strcmp(名, "浮点值") == 0) {
@@ -1194,7 +1516,7 @@ static vm_value 调用(vm_machine *机, vm_node *节点) {
         return 调用方法(机, 方法, 接收, 实参, 数);
     }
     /* 实例方法 */
-    vm_value 接收 = 节点->子1 ? vm_求值(机, 节点->子1) : vm_null();
+    vm_value 接收 = 还原对象(机, 节点->子1 ? vm_求值(机, 节点->子1) : vm_null());
     if (接收.kind != VM_V_OBJ) {
         /* 文本等内建方法 */
         return 内建(机, 节点);
@@ -1234,10 +1556,13 @@ static void 执行语句(vm_machine *机, vm_node *节点) {
             绑定(机->帧栈顶, 节点->甲, vm_转换(机, 节点->类型, vm_求值(机, 节点->子1)));
             break;
         case VMN_表达式语句: (void)vm_求值(机, 节点->子1); break;
-        case VMN_返回:
-            机->信号值 = 节点->子1 ? vm_求值(机, 节点->子1) : vm_null();
+        case VMN_返回: {
+            vm_value 值 = 节点->子1 ? vm_求值(机, 节点->子1) : vm_null();
+            if (机->信号) break;  /* 返回值表达式抛异常：保留异常信号，不被返回信号覆盖 */
+            机->信号值 = 值;
             机->信号 = 1;
             break;
+        }
         case VMN_若:
             if (vm_真值(机, vm_求值(机, 节点->子1))) 执行语句(机, 节点->子2);
             else 执行语句(机, 节点->子3);
@@ -1306,9 +1631,16 @@ static void 执行语句(vm_machine *机, vm_node *节点) {
                         break;
                     }
                 }
-                if (!捕获 && 节点->子2) {
+                if (节点->子2) {
+                    /* 兜底(finally) 无条件执行；若异常未被捕获，执行后恢复异常信号。 */
+                    int 保留信号 = 捕获 ? 0 : 机->信号;
+                    vm_value 保留值 = 机->信号值;
+                    vm_object *保留对象 = 机->异常对象;
                     机->信号 = 0;
                     执行语句(机, 节点->子2);
+                    if (保留信号 && !机->信号) {
+                        机->信号 = 保留信号; 机->信号值 = 保留值; 机->异常对象 = 保留对象;
+                    }
                 }
             } else if (节点->子2) {
                 执行语句(机, 节点->子2);
