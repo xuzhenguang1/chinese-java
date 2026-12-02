@@ -309,13 +309,31 @@ static void 写字段(vm_value 对象, const char *名, vm_value 值) {
     实->字段 = 项;
 }
 
+/* 字段默认值（对齐 Java）：数值 0、布尔 false、字符 '\0'；引用类型 null。
+   VM 此前把所有字段初始化为 null，导致 `节点.行 == 0` 恒假（行号链路断裂），
+   而 Java 解释器里 int 字段默认是 0。 */
+static vm_value 字段默认值(vm_type *类型) {
+    if (类型 && 类型->种类 == VM_TYPE_基本) {
+        switch (类型->基本值) {
+            case VM_B_整数: case VM_B_短整数: case VM_B_字节: return vm_i32(0);
+            case VM_B_长整数: return vm_i64(0);
+            case VM_B_浮点: case VM_B_双浮点: return vm_f64(0);
+            case VM_B_布尔: return vm_bool(0);
+            case VM_B_字符: return vm_char(0);
+            default: break;
+        }
+    }
+    return vm_null();
+}
+
 static vm_object *新对象(vm_class *类) {
     vm_object *对象 = (vm_object *)calloc(1, sizeof(vm_object));
     对象->类 = 类;
     /* 收集字段（含父类）默认值 */
     for (vm_class *当前 = 类; 当前; 当前 = 当前->父类) {
         for (int i = 0; i < 当前->字段数; i++) {
-            写字段(vm_ref(VM_V_OBJ, 对象), 当前->字段表[i], vm_null());
+            写字段(vm_ref(VM_V_OBJ, 对象), 当前->字段表[i],
+                   字段默认值(当前->字段类型 ? 当前->字段类型[i] : NULL));
         }
     }
     return 对象;
@@ -399,6 +417,32 @@ static vm_value 流收清单(vm_value 流) {
     cjk_object *果 = cjk_list_from(数组->长度, 项);
     free(项);
     return vm_ref(VM_V_LIST, 果);
+}
+
+/* ---------- VM 程序参数（独立于运行时 cjk_set_args，后者在 Windows 直读系统命令行） ---------- */
+
+cjk_string **vm_参数表 = NULL;
+int vm_参数数 = 0;
+
+void vm_设置程序参数(int argc, char **argv) {
+    (void)argc; (void)argv;
+    /* mingw 的 argv 是 ANSI 码页，中文命令名会失真；平台层 cjk_program_args
+     * 用 CommandLineToArgvW + UTF-16 转换，是三平台一致的唯一正确来源。 */
+    cjk_array *全部 = cjk_program_args();
+    int 起 = -1;
+    if (全部 != NULL) {
+        cjk_string *分隔 = cjk_str_from_utf8("--");
+        for (int i = 0; i < 全部->len; i++) {
+            cjk_string *项 = ((cjk_string **)全部->data)[i];
+            if (cjk_str_equal(项, 分隔)) { 起 = i; break; }
+        }
+    }
+    vm_参数数 = 起 < 0 ? 0 : 全部->len - 起 - 1;
+    vm_参数表 = (cjk_string **)calloc(vm_参数数 > 0 ? (size_t)vm_参数数 : 1,
+                                     sizeof(cjk_string *));
+    for (int i = 0; i < vm_参数数; i++) {
+        vm_参数表[i] = ((cjk_string **)全部->data)[起 + 1 + i];
+    }
 }
 
 /* ---------- 值转换与文本化 ---------- */
@@ -550,8 +594,12 @@ static vm_value 常量值(vm_machine *机, vm_node *节点) {
         switch (类型->基本值) {
             case VM_B_文本: return vm_str(utf8到字符串(反转义(原文)));
             case VM_B_字符: {
+                /* 字符常量原文可能是多字节 UTF-8（如 '，'）。
+                 * 必须解成 UTF-16 码元，与 cjk_str_char_at 的返回口径一致；
+                 * 直接取首字节会把 '，'(U+FF0C) 错成 0xEF，导致字符比较恒假。 */
                 char *内容 = 反转义(原文);
-                uint16_t 码 = 内容[0] ? (uint16_t)(unsigned char)内容[0] : 0;
+                cjk_string *串 = cjk_str_from_utf8(内容);
+                uint16_t 码 = (串 && 串->len > 0) ? 串->data[0] : 0;
                 return vm_char(码);
             }
             case VM_B_布尔: return vm_bool(strcmp(原文, "真") == 0 || strcmp(原文, "true") == 0);
@@ -788,7 +836,7 @@ vm_value vm_求值(vm_machine *机, vm_node *节点) {
             return vm_ref(VM_V_ARRAY, 数组);
         }
         case VMN_实例判断: {
-            vm_value 值 = vm_求值(机, 节点->子1);
+            vm_value 值 = 还原对象(机, vm_求值(机, 节点->子1));
             int 结果 = 值.kind == VM_V_OBJ && 是子类型(((vm_object *)值.u.p)->类, 节点->甲);
             if (结果 && 节点->乙) 绑定(机->帧栈顶, 节点->乙, 值);
             return vm_bool(结果);
@@ -839,6 +887,28 @@ static vm_value 内建(vm_machine *机, vm_node *节点) {
     const char *名 = 节点->乙;
     if (strcmp(名, "打印行") == 0 || strcmp(名, "打印") == 0) {
         打印(机, 节点, strcmp(名, "打印行") == 0);
+        return vm_null();
+    }
+    /* M24 阶段4：标准库完整内建名（编译器自身用这些，短名只覆盖 35 课语料）。 */
+    if (strcmp(名, "输出打印") == 0 || strcmp(名, "输出打印多") == 0
+        || strcmp(名, "输出打印行") == 0 || strcmp(名, "输出打印行多") == 0
+        || strcmp(名, "输出错误") == 0 || strcmp(名, "输出错误多") == 0
+        || strcmp(名, "输出换行") == 0) {
+        int 数 = strcmp(名, "输出换行") == 0 ? 0 : 节点->子数;
+        cjk_value *值们 = (cjk_value *)calloc(数 > 0 ? (size_t)数 : 1, sizeof(cjk_value));
+        for (int i = 0; i < 数; i++) {
+            值们[i] = vm_转cjk(vm_求值(机, 节点->子列表[i]));
+        }
+        if (strcmp(名, "输出错误") == 0 || strcmp(名, "输出错误多") == 0) {
+            cjk_eprintln_values(数, 值们);
+        } else if (strcmp(名, "输出打印行") == 0 || strcmp(名, "输出打印行多") == 0) {
+            cjk_println_values(数, 值们);
+        } else if (strcmp(名, "输出换行") == 0) {
+            cjk_print_newline();
+        } else {
+            cjk_print_values(数, 值们);
+        }
+        free(值们);
         return vm_null();
     }
     if (strcmp(名, "空操作") == 0) return vm_null();
@@ -1066,20 +1136,36 @@ static vm_value 内建(vm_machine *机, vm_node *节点) {
         return 果;
     }
     if (strcmp(名, "替换") == 0) {
+        /* Java String.replace 替换全部出现；此前只替换首处，导致
+         * 路径规范化 "\\"→"/" 只改第一个分隔符，两代字节码源路径不一致。 */
         char *原 = vm_到文本(机, 接收或首参());
         char *旧 = vm_到文本(机, 实参(0));
         char *新 = vm_到文本(机, 实参(1));
-        char *位 = strstr(原, 旧);
         vm_value 果;
-        if (位 && *旧) {
-            *位 = 0;
-            size_t 长 = strlen(原) + strlen(新) + strlen(位 + strlen(旧)) + 1;
-            char *合 = (char *)malloc(长);
-            strcpy(合, 原); strcat(合, 新); strcat(合, 位 + strlen(旧));
+        if (!*旧) {
+            果 = vm_str(utf8到字符串(原));
+        } else {
+            size_t 容量 = strlen(原) + 1;
+            size_t 旧长 = strlen(旧), 新长 = strlen(新);
+            char *合 = (char *)malloc(容量);
+            strcpy(合, 原);
+            char *扫 = 合;
+            while ((扫 = strstr(扫, 旧)) != NULL) {
+                size_t 前 = (size_t)(扫 - 合);
+                size_t 余 = strlen(扫 + 旧长);
+                size_t 需 = 前 + 新长 + 余 + 1;
+                if (需 > 容量) {
+                    size_t 偏 = (size_t)(扫 - 合);
+                    合 = (char *)realloc(合, 需);
+                    容量 = 需;
+                    扫 = 合 + 偏;
+                }
+                memmove(合 + 前 + 新长, 合 + 前 + 旧长, 余 + 1);
+                memcpy(合 + 前, 新, 新长);
+                扫 += 新长;
+            }
             果 = vm_str(utf8到字符串(合));
             free(合);
-        } else {
-            果 = vm_str(utf8到字符串(原));
         }
         free(原); free(旧); free(新);
         return 果;
@@ -1102,7 +1188,18 @@ static vm_value 内建(vm_machine *机, vm_node *节点) {
     /* --- 静态/工具 --- */
     if (strcmp(名, "圆周率") == 0) return vm_f64(3.14159265358979323846);
     if (strcmp(名, "自然常数") == 0) return vm_f64(2.71828182845904523536);
-    if (strcmp(名, "程序参数") == 0) return vm_null();
+    if (strcmp(名, "程序参数") == 0) {
+        /* 运行时的 cjk_program_args 在 Windows 上直接读系统命令行（忽略 cjk_set_args），
+         * 且元素是 cjk_string* 而非 cjk_value；VM 用自己的参数存储，避免污染原生产线。 */
+        vm_array *结果 = (vm_array *)calloc(1, sizeof(vm_array));
+        结果->长度 = vm_参数数;
+        结果->元素类型 = VM_V_STR;
+        结果->值 = (vm_value *)calloc(vm_参数数 > 0 ? (size_t)vm_参数数 : 1, sizeof(vm_value));
+        for (int i = 0; i < vm_参数数; i++) {
+            结果->值[i] = vm_str(vm_参数表[i]);
+        }
+        return vm_ref(VM_V_ARRAY, 结果);
+    }
     if (strcmp(名, "值相等") == 0) {
         cjk_value a = vm_转cjk(实参(0)), b = vm_转cjk(实参(1));
         return vm_bool(cjk_value_equal(a, b));
@@ -1165,6 +1262,50 @@ static vm_value 内建(vm_machine *机, vm_node *节点) {
         return vm_f64((double)rand() / ((double)RAND_MAX + 1.0));
     }
     if (strcmp(名, "新建构建器") == 0) return vm_ref(VM_V_BUILDER, cjk_builder_new());
+    if (strcmp(名, "新建集") == 0 || strcmp(名, "散列集") == 0)
+        return vm_ref(VM_V_SET, cjk_set_new());
+    if (strcmp(名, "字典元素数") == 0) {
+        vm_value 容 = 接收或首参();
+        return vm_i32(容.kind == VM_V_MAP ? cjk_map_size((cjk_object *)容.u.p) : 0);
+    }
+    if (strcmp(名, "字典清空") == 0) {
+        vm_value 容 = 接收或首参();
+        if (容.kind == VM_V_MAP) cjk_map_clear((cjk_object *)容.u.p);
+        return vm_null();
+    }
+    if (strcmp(名, "构建器长度") == 0) {
+        vm_value 容 = 接收或首参();
+        return vm_i32(容.kind == VM_V_BUILDER ? cjk_builder_len((cjk_object *)容.u.p) : 0);
+    }
+    if (strcmp(名, "构建器清空") == 0) {
+        vm_value 容 = 接收或首参();
+        if (容.kind == VM_V_BUILDER) cjk_builder_clear((cjk_object *)容.u.p);
+        return vm_null();
+    }
+    if (strcmp(名, "打乱") == 0) {
+        vm_value 容 = 接收或首参();
+        if (容.kind == VM_V_LIST) cjk_list_shuffle((cjk_object *)容.u.p);
+        return vm_null();
+    }
+    if (strcmp(名, "是整数") == 0) {
+        vm_value 串 = 接收或首参();
+        char *文 = vm_到文本(机, 串);
+        int 果 = cjk_str_is_integer(utf8到字符串(文));
+        free(文);
+        return vm_bool(果 != 0);
+    }
+    if (strcmp(名, "集加入") == 0 || strcmp(名, "集添加") == 0) {
+        cjk_set_add((cjk_object *)接收或首参().u.p, vm_转cjk(实参(0)));
+        return vm_null();
+    }
+    if (strcmp(名, "集移除") == 0) {
+        cjk_set_remove((cjk_object *)接收或首参().u.p, vm_转cjk(实参(0)));
+        return vm_null();
+    }
+    if (strcmp(名, "集清空") == 0) {
+        cjk_set_clear((cjk_object *)接收或首参().u.p);
+        return vm_null();
+    }
     if (strcmp(名, "构建器追加") == 0 || strcmp(名, "追加") == 0) {
         vm_value 容 = 接收或首参();
         if (容.kind == VM_V_BUILDER) {
@@ -1210,7 +1351,7 @@ static vm_value 内建(vm_machine *机, vm_node *节点) {
         cjk_string *串 = cjk_files_read_text((cjk_object *)径.u.p, 机->当前行);
         return vm_str(串);
     }
-    if (strcmp(名, "文件写文本") == 0) {
+    if (strcmp(名, "文件写文本") == 0 || strcmp(名, "标准文件写文本") == 0) {
         vm_value 径 = 实参(0);
         char *文本 = vm_到文本(机, 实参(1));
         cjk_string *串 = utf8到字符串(文本);

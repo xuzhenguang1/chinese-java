@@ -43,6 +43,20 @@ jobs:
         shell: pwsh
         run: .\工具\发布\校验.ps1
 
+      # ---------------- Windows 专有：C VM 构建 + 35 课对拍 ----------------
+      - name: 构建 C VM（Windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: .\原生\虚拟机\构建虚拟机.ps1
+
+      - name: C VM 35 课对拍（Windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:PSModulePath = $env:PSModulePath
+          & .\原生\测试\对拍虚拟机.ps1 -根目录 $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       # ---------------- Ubuntu 专有：ELF 全量对拍 ----------------
       - name: 安装 ELF 工具链（clang / qemu / python3）
         if: runner.os == 'Linux'
@@ -77,6 +91,12 @@ jobs:
         shell: pwsh
         run: ./工具/CI/校验ELF全量.ps1
 
+      # ---------------- Ubuntu 专有：C VM 原生构建 + 35 课对拍 ----------------
+      - name: C VM 原生构建与 35 课对拍（Linux）
+        if: runner.os == 'Linux'
+        shell: pwsh
+        run: ./工具/CI/校验VM跨平台.ps1
+
   # M21 ADR-024 G7：Mach-O 真机对拍在 macOS runner 执行（本机 Windows 无 SDK）。
   # 骨架 + CI 待跑口径：本机只做静态断言，真机 35 课 C/LLVM 对拍在此 job 实跑。
   macho:
@@ -105,3 +125,8 @@ jobs:
       - name: Mach-O 全量对拍（C/LLVM + DWARF）
         shell: pwsh
         run: ./工具/CI/校验MachO全量.ps1
+
+      # M24 阶段5：同一份 .cjc 在 macOS 的 C VM 上跑通 35 课（三平台输出一致）。
+      - name: C VM 原生构建与 35 课对拍（macOS）
+        shell: pwsh
+        run: ./工具/CI/校验VM跨平台.ps1

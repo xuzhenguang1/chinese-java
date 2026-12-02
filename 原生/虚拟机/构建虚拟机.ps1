@@ -73,7 +73,9 @@ foreach ($源 in $全部源) {
 New-Item -ItemType Directory -Force $输出目录 | Out-Null
 # 链接器 -o 路径含中文会乱码（驱动既有坑）：先在 ASCII 临时目录产出，再拷回目标。
 $临时exe = Join-Path $临时 "cjc_vm.exe"
-$链接输出 = & $Clang路径 @对象名 -lm -lwinhttp -lws2_32 -lshell32 -o $临时exe 2>&1
+# 编译器自身在 VM 上解释执行时递归很深（词法/语法/语义/生成器多层嵌套），
+# Windows 默认 1MB 栈不够；显式给 64MB，等价于 Java 大栈运行。
+$链接输出 = & $Clang路径 @对象名 -lm -lwinhttp -lws2_32 -lshell32 "-Wl,--stack,67108864" -o $临时exe 2>&1
 if ($LASTEXITCODE -ne 0) {
     Write-Output "构建虚拟机：链接失败："
     Write-Output $链接输出

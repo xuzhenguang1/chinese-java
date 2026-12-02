@@ -138,7 +138,7 @@ struct vm_class {
     char *父类名;
     vm_class *父类;
     int 抽象; int 枚举;
-    char **字段表; int 字段数;
+    char **字段表; vm_type **字段类型; int 字段数;  /* 字段类型用于 Java 默认值初始化 */
     vm_method **构造器; int 构造器数;
     vm_method **方法; int 方法数;
     vm_class **接口; int 接口数;
@@ -192,6 +192,9 @@ void vm_释放程序(vm_program *程序);
 /* ---------- 执行 ---------- */
 
 int vm_运行(vm_program *程序, FILE *输出);
+
+/* 显式设置「程序参数」内建返回值；不传则为空数组（保持 35 课对拍口径）。 */
+void vm_设置程序参数(int argc, char **argv);
 vm_value vm_求值(vm_machine *机, vm_node *节点);
 
 /* ---------- 工具 ---------- */

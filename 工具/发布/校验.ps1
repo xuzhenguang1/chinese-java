@@ -1918,6 +1918,45 @@ if ($含原生) {
         }
     }
 
+    # 8.23) 原生 M24：三平台 VM 接线（CI 三 job + POSIX 构建脚本 + 本机静态断言）。
+    # 真机 linux/darwin 由 CI job 实跑（G7 口径：本机 Windows 无法真机验证）。
+    $m23缺 = @()
+    foreach ($相 in @("工具\CI\构建虚拟机.sh", "工具\CI\校验VM跨平台.ps1",
+                      "原生\测试\静态断言VM跨平台.ps1")) {
+        if (-not (Test-Path (Join-Path $root $相))) { $m23缺 += $相 }
+    }
+    $ci文本 = [System.IO.File]::ReadAllText((Join-Path $root ".github\workflows\校验.yml"), [System.Text.Encoding]::UTF8)
+    if ($ci文本 -notmatch '校验VM跨平台.ps1') { $m23缺 += "CI 缺 VM 跨平台步骤" }
+    if ($ci文本 -notmatch 'macos-latest') { $m23缺 += "CI 缺 macOS job" }
+    if ($ci文本 -notmatch 'ubuntu-latest') { $m23缺 += "CI 缺 Ubuntu job" }
+    if ($m23缺.Count -eq 0) {
+        $m23静态 = 捕获输出 { & (Join-Path $root "原生\测试\静态断言VM跨平台.ps1") -根目录 $root }
+        if ($LASTEXITCODE -eq 0 -and $m23静态 -match '全部通过') {
+            Write-Host "原生 M24：三平台 VM 接线齐备（CI 三 job + POSIX 构建 + 本机静态断言）" -ForegroundColor Green
+        } else {
+            失败项 "原生 M24 VM 跨平台静态断言" $m23静态
+        }
+    } else {
+        失败项 "原生 M24 VM 跨平台接线" ("缺失：" + ($m23缺 -join "、"))
+    }
+
+    # 8.24) 原生 M24：字节码自举两代不动点。
+    # g1 = 参考前端编译「自举前端.java」产出的 .cjc；g2 = C VM 运行 g1 编译自身产出的 .cjc。
+    # 两者必须逐字节一致（SHA256 相同）。这一步是「编译器能在自己的 VM 上自举」的硬门槛，
+    # 覆盖字段零值、UTF-8 字符常量、字符串替换全部、实例判断、路径口径等 VM 语义。
+    $m24不动点脚本 = Join-Path $root "原生\测试\对拍字节码不动点.ps1"
+    if (-not (Test-Path $m24不动点脚本)) {
+        失败项 "原生 M24 字节码不动点" ("缺少脚本：" + $m24不动点脚本)
+    } else {
+        $m24不动点输出 = 捕获输出 { & $m24不动点脚本 -根目录 $root }
+        $m24不动点码 = $LASTEXITCODE
+        if ($m24不动点码 -eq 0 -and $m24不动点输出 -match '自举不动点：通过') {
+            Write-Host "原生 M24：字节码自举两代不动点逐字节一致（g1==g2，SHA256 相同）" -ForegroundColor Green
+        } else {
+            失败项 "原生 M24 字节码不动点" ("退出码 $m24不动点码；" + ($m24不动点输出 -join " "))
+        }
+    }
+
     运行 "原生补丁编译" {
         & "$root\工具\原生补丁\编译.ps1"
     }
