@@ -16,13 +16,17 @@ $失败 = @()
 $类目录 = Join-Path $根目录 "构建\原生\前端\classes"
 New-Item -ItemType Directory -Force $类目录 | Out-Null
 
-# ① 编译 Java 前端四目录（对拍脚本要用前端生成 .cjc + 跑解释器基准）。
+# ① 编译 Java 前端五目录（对拍脚本要用前端生成 .cjc + 跑解释器基准）。
+# 前端主程序引用 后端C/后端LLVM 的平台类；M19/M21 已补过同类遗漏，此处同步补齐。
 $java源们 = @()
-foreach ($子 in @('前端/src', '中间表示/src', '后端字节码/src')) {
+foreach ($子 in @('前端/src', '中间表示/src', '后端C/src', '后端LLVM/src', '后端字节码/src')) {
     $java源们 += @(Get-ChildItem (Join-Path $根目录 "原生/$子") -Recurse -Filter *.java -File -ErrorAction SilentlyContinue)
 }
-& javac -encoding UTF-8 -d $类目录 $java源们.FullName 2>&1 | Out-Null
-if ($LASTEXITCODE -ne 0) { $失败 += "javac 编译前端失败" }
+$javac输出 = & javac -encoding UTF-8 -d $类目录 $java源们.FullName 2>&1 | Out-String
+if ($LASTEXITCODE -ne 0) {
+    $失败 += "javac 编译前端失败"
+    Write-Host ($javac输出 -split "`n" | Select-Object -First 12)
+}
 
 # ② 目标平台原生构建 VM。
 $构建脚本 = Join-Path $根目录 "工具\CI\构建虚拟机.sh"

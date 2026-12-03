@@ -18,9 +18,14 @@ if (Test-Path $工作目录) {
 }
 New-Item -ItemType Directory -Force $工作目录 | Out-Null
 
-$虚拟机 = Join-Path $根目录 "构建\字节码\cjc_vm.exe"
-if (-not (Test-Path $虚拟机)) {
-    Write-Output "未找到 cjc_vm.exe；请先运行 .\cjc.ps1 原生 构建虚拟机"
+# M24 G7：Windows 构建产物为 cjc_vm.exe，POSIX（构建虚拟机.sh）为 cjc_vm（无后缀）。
+# 三平台统一探测，避免 Ubuntu/macOS 因硬编码 .exe 而「未找到」。
+$虚拟机 = @("cjc_vm.exe", "cjc_vm") |
+    ForEach-Object { Join-Path $根目录 (Join-Path "构建\字节码" $_) } |
+    Where-Object { Test-Path $_ } |
+    Select-Object -First 1
+if (-not $虚拟机) {
+    Write-Output "未找到 cjc_vm(.exe)；请先运行 .\cjc.ps1 原生 构建虚拟机（POSIX 用 工具/CI/构建虚拟机.sh）"
     exit 2
 }
 

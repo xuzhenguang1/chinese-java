@@ -75,9 +75,19 @@ New-Item -ItemType Directory -Force $输出目录 | Out-Null
 $临时exe = Join-Path $临时 "cjc_vm.exe"
 # 编译器自身在 VM 上解释执行时递归很深（词法/语法/语义/生成器多层嵌套），
 # Windows 默认 1MB 栈不够；显式给 64MB，等价于 Java 大栈运行。
-$链接输出 = & $Clang路径 @对象名 -lm -lwinhttp -lws2_32 -lshell32 "-Wl,--stack,67108864" -o $临时exe 2>&1
+# M24 G7：CI 的 clang 走 MSVC 链接器（不认 MinGW 的 -Wl,--stack / -lm）；
+# 本机 MSYS2 clang 走 GNU ld。按 target 三元组分流，避免把 /-stack、m.lib 传给 MSVC。
+$目标三元组 = (& $Clang路径 -dumpmachine 2>$null | Out-String).Trim()
+$是MSVC = $目标三元组 -match 'msvc'
+if ($是MSVC) {
+    # MSVC：栈参数经 clang 转发为 /STACK；math 在 CRT 内，不传 -lm。
+    $链接参数 = @($对象名) + @("-lwinhttp", "-lws2_32", "-lshell32", "-Wl,/STACK:67108864", "-o", $临时exe)
+} else {
+    $链接参数 = @($对象名) + @("-lm", "-lwinhttp", "-lws2_32", "-lshell32", "-Wl,--stack,67108864", "-o", $临时exe)
+}
+$链接输出 = & $Clang路径 @链接参数 2>&1
 if ($LASTEXITCODE -ne 0) {
-    Write-Output "构建虚拟机：链接失败："
+    Write-Output "构建虚拟机：链接失败（target=$目标三元组）："
     Write-Output $链接输出
     exit 1
 }

@@ -127,6 +127,8 @@ jobs:
         run: ./工具/CI/校验MachO全量.ps1
 
       # M24 阶段5：同一份 .cjc 在 macOS 的 C VM 上跑通 35 课（三平台输出一致）。
+      # G7：DWARF 中文行号是 Apple ld 已知遗留（M23 记录），不能让它掩盖 VM 真机结论。
       - name: C VM 原生构建与 35 课对拍（macOS）
+        if: ${{ always() }}
         shell: pwsh
         run: ./工具/CI/校验VM跨平台.ps1
