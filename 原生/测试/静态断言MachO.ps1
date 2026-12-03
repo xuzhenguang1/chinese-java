@@ -44,9 +44,11 @@ foreach ($宏 in @(@('CJK_PLATFORM_WINDOWS','期望_WINDOWS'), @('CJK_PLATFORM_L
     if ($LASTEXITCODE -ne 0) { $失败 += ("平台宏探针失败：{0}" -f $宏[0]) }
 }
 
-# ---- ② Java 四目录编译 + darwin IR 三常量 ----
+# ---- ② Java 五目录编译 + darwin IR 三常量 ----
+# M24：补入 后端字节码/src —— 前端主程序引用 中文.原生.后端字节码.*，
+# 缺该目录会让 javac 失败，进而 darwin IR 无法生成（此前随 M19 同源遗漏）。
 $java源们 = @()
-foreach ($子 in @('前端/src', '中间表示/src', '后端C/src', '后端LLVM/src')) {
+foreach ($子 in @('前端/src', '中间表示/src', '后端C/src', '后端LLVM/src', '后端字节码/src')) {
     $java源们 += @(Get-ChildItem (Join-Path $根目录 "原生/$子") -Recurse -Filter *.java -File)
 }
 & javac -encoding UTF-8 -d $类目录 $java源们.FullName 2>&1 | Out-Null

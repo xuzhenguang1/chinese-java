@@ -15,6 +15,40 @@ $ErrorActionPreference = "Stop"
 if ($env:OS -eq "Windows_NT") { chcp 65001 | Out-Null }
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 
+# 环境规范化：沙箱/CI 有时同时注入大小写不同的同名环境变量（如 HTTPS_PROXY 与
+# https_proxy）。PowerShell 的 Env: 提供者与 Start-Process 用大小写不敏感字典重建环境块，
+# 遇到重复键会抛「已添加了具有相同键的项」，使依赖 Start-Process 的 MIR 快照等断言中断。
+# 只合并当前进程里的重复键（后续 & 调用的脚本与子进程继承清洗后的环境），
+# 不改动系统/用户级环境变量；CI 无重复键时本函数为空操作。
+function 规范化进程环境 {
+    $环境变量表 = [Environment]::GetEnvironmentVariables('Process')
+    $分组表 = @{}
+    foreach ($键 in $环境变量表.Keys) {
+        $键名 = [string]$键
+        $分组键 = $键名.ToUpperInvariant()
+        if (-not $分组表.ContainsKey($分组键)) { $分组表[$分组键] = @() }
+        $分组表[$分组键] += $键名
+    }
+    foreach ($分组键 in $分组表.Keys) {
+        $变体们 = @($分组表[$分组键])
+        if ($变体们.Count -le 1) { continue }
+        # 合并前先比对各变体的值；值不同时保留全大写变体并给出提示，避免静默丢配置。
+        $首个值 = [string]$环境变量表[$变体们[0]]
+        $不同值 = @($变体们 | Where-Object { [string]$环境变量表[$_] -ne $首个值 })
+        $保留候选 = @($变体们 | Where-Object { $_ -ceq $_.ToUpperInvariant() } | Select-Object -First 1)
+        $保留名 = if ($保留候选.Count -gt 0) { $保留候选[0] } else { $变体们[0] }
+        if ($不同值.Count -gt 0) {
+            Write-Host "环境提示：$分组键 的大小写变体值不同，保留 $保留名=$首个值" -ForegroundColor Yellow
+        }
+        foreach ($名 in $变体们) {
+            [Environment]::SetEnvironmentVariable($名, $null, 'Process')
+        }
+        [Environment]::SetEnvironmentVariable($保留名, $首个值, 'Process')
+        Write-Host "环境规范化：合并 $($变体们.Count) 个 $分组键 变体 -> $保留名" -ForegroundColor DarkGray
+    }
+}
+规范化进程环境
+
 $root = (Resolve-Path "$PSScriptRoot\..\..").Path
 $失败 = @()
 
@@ -692,10 +726,12 @@ if ($含原生) {
         失败项 "原生 M0 词表副本" "原生目录下存在词表副本：$($词表副本.FullName -join '；')"
     }
     $adr文件 = @(Get-ChildItem (Join-Path $root "文档\原生\ADR") -Filter "ADR-*.md" -File -ErrorAction SilentlyContinue)
-    if ($adr文件.Count -eq 25) {
-        Write-Host "原生 M0：ADR 25 份齐备" -ForegroundColor Green
+    # M24：ADR-026（全平台自举，已 Superseded）与 ADR-027（自建字节码 VM 路线，Accepted）
+    # 同为已归档的决策记录，计入齐备数量；作废不等于删除，历史决策仍需可追溯。
+    if ($adr文件.Count -eq 27) {
+        Write-Host "原生 M0：ADR 27 份齐备（含 ADR-026 Superseded / ADR-027 Accepted）" -ForegroundColor Green
     } else {
-        失败项 "原生 M0 ADR" "ADR 数量应为 25，实际 $($adr文件.Count)"
+        失败项 "原生 M0 ADR" "ADR 数量应为 27，实际 $($adr文件.Count)"
     }
 
     # 8.1) 原生 M1：35 课 Token/AST、黄金快照可重复、词法/语法/新手提示反例
@@ -1685,10 +1721,12 @@ if ($含原生) {
     } else {
         失败项 "原生 M19 接线" "前端拼包/旧别名清理/单测断言接线缺失"
     }
-    # 能力层实证：自包含编译 4 模块 + 单测到临时目录，实跑断言 C/LLVM 双后端符号不同（10/0）。
+    # 能力层实证：自包含编译 5 模块 + 单测到临时目录，实跑断言 C/LLVM 双后端符号不同（10/0）。
+    # M24：补入 后端字节码\src —— 前端主程序已引用 中文.原生.后端字节码.*，
+    # 缺该模块会让 javac 在 M19 单测编译阶段报「程序包不存在」，连带 M20/M21 产物断言失败。
     $m19类目录 = 新建临时目录 "M19校验\同名类"
     $m19源码 = @()
-    foreach ($m19目录名 in @("前端\src", "中间表示\src", "后端C\src", "后端LLVM\src")) {
+    foreach ($m19目录名 in @("前端\src", "中间表示\src", "后端C\src", "后端LLVM\src", "后端字节码\src")) {
         $m19源码 += @(Get-ChildItem (Join-Path $root "原生\$m19目录名") -Recurse -Filter *.java -File)
     }
     $m19编译输出 = 捕获输出 {
@@ -1955,6 +1993,21 @@ if ($含原生) {
         } else {
             失败项 "原生 M24 字节码不动点" ("退出码 $m24不动点码；" + ($m24不动点输出 -join " "))
         }
+    }
+    # 8.24 文档收口：四件套 + 对拍报告齐备（体例同 M14–M22）。
+    $m24文档们 = @(
+        "文档\原生\ADR\ADR-027-自建字节码VM跨平台路线.md",
+        "文档\原生\M24-字节码VM\spec.md",
+        "文档\原生\M24-字节码VM\详细计划.md",
+        "文档\原生\M24-字节码VM\tasks.md",
+        "文档\原生\M24-字节码VM\checklist.md",
+        "文档\原生\M24-字节码VM\对拍报告.md"
+    )
+    $m24文档缺 = @($m24文档们 | Where-Object { -not (Test-Path (Join-Path $root $_)) })
+    if ($m24文档缺.Count -eq 0) {
+        Write-Host "原生 M24：ADR-027、四件套与对拍报告齐备（阶段 6 收口）" -ForegroundColor Green
+    } else {
+        失败项 "原生 M24 文档收口" ("缺少：" + ($m24文档缺 -join "、"))
     }
 
     运行 "原生补丁编译" {
