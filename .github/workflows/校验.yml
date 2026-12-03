@@ -54,7 +54,9 @@ jobs:
         shell: pwsh
         run: |
           $env:PSModulePath = $env:PSModulePath
-          & .\原生\测试\对拍虚拟机.ps1 -根目录 $env:GITHUB_WORKSPACE
+          # 对拍虚拟机.ps1 无 -路径 时默认只跑 01–10 课（阶段2 历史口径）；
+          # G7 三平台口径统一为全量 35 课，显式传教程目录。
+          & .\原生\测试\对拍虚拟机.ps1 -根目录 $env:GITHUB_WORKSPACE -路径 (Join-Path $env:GITHUB_WORKSPACE '教程')
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # ---------------- Ubuntu 专有：ELF 全量对拍 ----------------
