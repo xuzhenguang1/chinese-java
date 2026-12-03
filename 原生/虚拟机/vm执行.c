@@ -11,6 +11,10 @@
 
 #include "cjc_vm.h"
 
+/* M25 阶段C：VM 自建对象/数组/绑定/作用域纳入 GC 堆，使其中的 cjk_* 引用可被追踪；
+   临时 C 字符串仍用 calloc/free（见各 free 调用点）。cjk_gc_alloc 已清零内存。 */
+static void *vm_分配(size_t 字节) { return cjk_gc_alloc(字节); }
+
 /* ---------- 值构造 ---------- */
 
 vm_value vm_null(void) { vm_value v; v.kind = VM_V_NULL; v.u.i = 0; return v; }
@@ -162,7 +166,7 @@ static double 解析浮点文本(const char *原文) {
 /* ---------- 作用域 ---------- */
 
 static void 绑定(vm_帧 *帧, const char *名, vm_value 值) {
-    vm_绑定 *项 = (vm_绑定 *)calloc(1, sizeof(vm_绑定));
+    vm_绑定 *项 = (vm_绑定 *)vm_分配(sizeof(vm_绑定));
     项->名 = strdup(名);
     项->值 = 值;
     项->下一 = 帧->作用域->绑定;
@@ -209,9 +213,11 @@ static void 写静态(vm_machine *机, const char *键, vm_value 值) {
     for (vm_静态字段 *项 = 机->程序->静态; 项; 项 = 项->下一) {
         if (strcmp(项->键, 键) == 0) { 项->值 = 值; return; }
     }
-    vm_静态字段 *项 = (vm_静态字段 *)calloc(1, sizeof(vm_静态字段));
+    vm_静态字段 *项 = (vm_静态字段 *)vm_分配(sizeof(vm_静态字段));
     项->键 = strdup(键); 项->值 = 值; 项->下一 = 机->程序->静态;
     机->程序->静态 = 项;
+    /* M25 阶段C：静态表在 calloc 区（加载器所有），GC 不扫描；登记值槽为长期根。 */
+    cjk_gc_add_root(&项->值, sizeof(vm_value));
 }
 
 /* ---------- 类查找 ---------- */
@@ -304,7 +310,7 @@ static void 写字段(vm_value 对象, const char *名, vm_value 值) {
     for (vm_field *项 = 实->字段; 项; 项 = 项->下一) {
         if (strcmp(项->名, 名) == 0) { 项->值 = 值; return; }
     }
-    vm_field *项 = (vm_field *)calloc(1, sizeof(vm_field));
+    vm_field *项 = (vm_field *)vm_分配(sizeof(vm_field));
     项->名 = strdup(名); 项->值 = 值; 项->下一 = 实->字段;
     实->字段 = 项;
 }
@@ -327,7 +333,7 @@ static vm_value 字段默认值(vm_type *类型) {
 }
 
 static vm_object *新对象(vm_class *类) {
-    vm_object *对象 = (vm_object *)calloc(1, sizeof(vm_object));
+    vm_object *对象 = (vm_object *)vm_分配(sizeof(vm_object));
     对象->类 = 类;
     /* 收集字段（含父类）默认值 */
     for (vm_class *当前 = 类; 当前; 当前 = 当前->父类) {
@@ -394,9 +400,9 @@ static vm_value 流从清单(vm_machine *机, vm_value 容器, int 容器种类)
     if (容器种类 == VM_V_LIST) 长 = cjk_list_size(对象);
     else if (容器种类 == VM_V_SET) 长 = cjk_set_size(对象);
     else if (容器种类 == VM_V_MAP) 长 = cjk_map_size(对象);
-    vm_array *流 = (vm_array *)calloc(1, sizeof(vm_array));
+    vm_array *流 = (vm_array *)vm_分配(sizeof(vm_array));
     流->长度 = 长; 流->元素类型 = VM_B_整数;
-    流->值 = (vm_value *)calloc((size_t)(长 > 0 ? 长 : 1), sizeof(vm_value));
+    流->值 = (vm_value *)vm_分配((size_t)(长 > 0 ? 长 : 1) * sizeof(vm_value));
     if (容器种类 == VM_V_LIST || 容器种类 == VM_V_SET) {
         for (int i = 0; i < 长; i++) {
             cjk_value 项 = (容器种类 == VM_V_LIST)
@@ -438,11 +444,12 @@ void vm_设置程序参数(int argc, char **argv) {
         }
     }
     vm_参数数 = 起 < 0 ? 0 : 全部->len - 起 - 1;
-    vm_参数表 = (cjk_string **)calloc(vm_参数数 > 0 ? (size_t)vm_参数数 : 1,
-                                     sizeof(cjk_string *));
+    vm_参数表 = (cjk_string **)vm_分配((size_t)(vm_参数数 > 0 ? vm_参数数 : 1) * sizeof(cjk_string *));
     for (int i = 0; i < vm_参数数; i++) {
         vm_参数表[i] = ((cjk_string **)全部->data)[起 + 1 + i];
     }
+    /* M25 阶段C：参数表是全局指针（GC 不扫全局），登记全局槽为长期根。 */
+    cjk_gc_add_root(&vm_参数表, sizeof(cjk_string **));
 }
 
 /* ---------- 值转换与文本化 ---------- */
@@ -734,13 +741,13 @@ vm_value vm_求值(vm_machine *机, vm_node *节点) {
     if (!节点 || 机->信号) return vm_null();  /* 异常/返回/跳出信号穿透：中止后续求值 */
     switch (节点->op) {
         case VMN_顺序表达式: {
-            vm_作用域 *层 = (vm_作用域 *)calloc(1, sizeof(vm_作用域));
+            vm_作用域 *层 = (vm_作用域 *)vm_分配(sizeof(vm_作用域));
             层->下一 = 机->帧栈顶->作用域;
             机->帧栈顶->作用域 = 层;
             for (int i = 0; i < 节点->子数; i++) 执行语句(机, 节点->子列表[i]);
             vm_value 结果 = vm_求值(机, 节点->子1);
             机->帧栈顶->作用域 = 层->下一;
-            free(层);
+            /* M25 阶段C：层已纳入 GC 堆，不再 free（GC 负责回收）。 */
             return 结果;
         }
         case VMN_常量: return 常量值(机, 节点);
@@ -824,10 +831,10 @@ vm_value vm_求值(vm_machine *机, vm_node *节点) {
         }
         case VMN_新建数组: {
             int 长度 = vm_到整数(机, vm_求值(机, 节点->子1));
-            vm_array *数组 = (vm_array *)calloc(1, sizeof(vm_array));
+            vm_array *数组 = (vm_array *)vm_分配(sizeof(vm_array));
             数组->长度 = 长度 > 0 ? 长度 : 0;
             数组->元素类型 = 节点->元素类型 ? 节点->元素类型->基本值 : VM_B_整数;
-            数组->值 = (vm_value *)calloc((size_t)(数组->长度 ? 数组->长度 : 1), sizeof(vm_value));
+            数组->值 = (vm_value *)vm_分配((size_t)(数组->长度 ? 数组->长度 : 1) * sizeof(vm_value));
             for (int i = 0; i < 数组->长度; i++) 数组->值[i] = vm_null();
             /* 子列表只含初值（长度存于 子1），索引从 0 开始。 */
             for (int i = 0; i < 节点->子数 && i < 数组->长度; i++) {
@@ -1176,10 +1183,10 @@ static vm_value 内建(vm_machine *机, vm_node *节点) {
         cjk_string *分隔 = utf8到字符串(分);
         cjk_array *段 = cjk_str_split((cjk_string *)接.u.p, 分隔, 机->当前行);
         free(分);
-        vm_array *数 = (vm_array *)calloc(1, sizeof(vm_array));
+        vm_array *数 = (vm_array *)vm_分配(sizeof(vm_array));
         数->长度 = 段->len;
         数->元素类型 = VM_B_文本;
-        数->值 = (vm_value *)calloc(数->长度 > 0 ? 数->长度 : 1, sizeof(vm_value));
+        数->值 = (vm_value *)vm_分配((size_t)(数->长度 > 0 ? 数->长度 : 1) * sizeof(vm_value));
         cjk_string **段数据 = (cjk_string **)段->data;
         for (int i = 0; i < 数->长度; i++) 数->值[i] = vm_str(段数据[i]);
         return vm_ref(VM_V_ARRAY, 数);
@@ -1191,10 +1198,10 @@ static vm_value 内建(vm_machine *机, vm_node *节点) {
     if (strcmp(名, "程序参数") == 0) {
         /* 运行时的 cjk_program_args 在 Windows 上直接读系统命令行（忽略 cjk_set_args），
          * 且元素是 cjk_string* 而非 cjk_value；VM 用自己的参数存储，避免污染原生产线。 */
-        vm_array *结果 = (vm_array *)calloc(1, sizeof(vm_array));
+        vm_array *结果 = (vm_array *)vm_分配(sizeof(vm_array));
         结果->长度 = vm_参数数;
         结果->元素类型 = VM_V_STR;
-        结果->值 = (vm_value *)calloc(vm_参数数 > 0 ? (size_t)vm_参数数 : 1, sizeof(vm_value));
+        结果->值 = (vm_value *)vm_分配((size_t)(vm_参数数 > 0 ? vm_参数数 : 1) * sizeof(vm_value));
         for (int i = 0; i < vm_参数数; i++) {
             结果->值[i] = vm_str(vm_参数表[i]);
         }
@@ -1379,9 +1386,9 @@ static vm_value 内建(vm_machine *机, vm_node *节点) {
         vm_value 函数 = 实参(0);
         int 是过滤 = strcmp(名, "流过滤") == 0;
         int 是遍历 = strcmp(名, "流遍历") == 0;
-        vm_array *果 = (vm_array *)calloc(1, sizeof(vm_array));
+        vm_array *果 = (vm_array *)vm_分配(sizeof(vm_array));
         果->元素类型 = 源->元素类型;
-        果->值 = (vm_value *)calloc((size_t)(源->长度 > 0 ? 源->长度 : 1), sizeof(vm_value));
+        果->值 = (vm_value *)vm_分配((size_t)(源->长度 > 0 ? 源->长度 : 1) * sizeof(vm_value));
         int 数 = 0;
         for (int i = 0; i < 源->长度; i++) {
             vm_value 一[1] = { 源->值[i] };
@@ -1485,23 +1492,22 @@ static vm_value 内建(vm_machine *机, vm_node *节点) {
             vm_value 函 = 包->值[0];
             int 反序 = 包->长度 >= 2;
             /* 取出元素到 vm_value 数组 */
-            vm_value *元 = (vm_value *)calloc((size_t)(长 > 0 ? 长 : 1), sizeof(vm_value));
+            vm_value *元 = (vm_value *)vm_分配((size_t)(长 > 0 ? 长 : 1) * sizeof(vm_value));
             for (int i = 0; i < 长; i++) 元[i] = vm_从cjk(cjk_list_get(表, i, 机->当前行));
             /* 冒泡排序：比较函数返回提取的键，按键值大小排列 */
             for (int i = 0; i < 长; i++) {
                 for (int j = i + 1; j < 长; j++) {
                     vm_value 甲[1] = { 元[i] }, 乙[1] = { 元[j] };
                     vm_value 键甲 = 调用函数对象(机, 函, 甲, 1);
-                    if (机->信号) { free(元); return vm_null(); }
+                    if (机->信号) return vm_null();
                     vm_value 键乙 = 调用函数对象(机, 函, 乙, 1);
-                    if (机->信号) { free(元); return vm_null(); }
+                    if (机->信号) return vm_null();
                     int 大 = cjk_value_compare(vm_转cjk(键甲), vm_转cjk(键乙)) > 0;
                     if (反序) 大 = !大 && cjk_value_compare(vm_转cjk(键甲), vm_转cjk(键乙)) != 0;
                     if (大) { vm_value 临 = 元[i]; 元[i] = 元[j]; 元[j] = 临; }
                 }
             }
             for (int i = 0; i < 长; i++) cjk_list_set(表, i, vm_转cjk(元[i]), 机->当前行);
-            free(元);
             return vm_null();
         }
         /* 无比较器：自然排序 */
@@ -1562,9 +1568,9 @@ static vm_value 内建(vm_machine *机, vm_node *节点) {
 
     /* --- 比较器：按整数(函数对象) → VM 内比较器对象（u.p=vm_array[函数]） --- */
     if (strcmp(名, "比较器按整数") == 0 || strcmp(名, "按整数") == 0) {
-        vm_array *包 = (vm_array *)calloc(1, sizeof(vm_array));
+        vm_array *包 = (vm_array *)vm_分配(sizeof(vm_array));
         包->长度 = 1; 包->元素类型 = VM_B_整数;
-        包->值 = (vm_value *)calloc(1, sizeof(vm_value));
+        包->值 = (vm_value *)vm_分配(sizeof(vm_value));
         包->值[0] = 实参(0);
         return vm_ref(VM_V_STREAM, 包);  /* 借用 STREAM 标记承载比较器，语义由整理分支识别 */
     }
@@ -1572,9 +1578,9 @@ static vm_value 内建(vm_machine *机, vm_node *节点) {
         /* 反序：包成新数组，长度位标记反序（长度=2，值[1]=原比较器） */
         vm_value 接 = 接收或首参();
         vm_array *原 = (vm_array *)接.u.p;
-        vm_array *包 = (vm_array *)calloc(1, sizeof(vm_array));
+        vm_array *包 = (vm_array *)vm_分配(sizeof(vm_array));
         包->长度 = 2; 包->元素类型 = VM_B_整数;
-        包->值 = (vm_value *)calloc(2, sizeof(vm_value));
+        包->值 = (vm_value *)vm_分配(2 * sizeof(vm_value));
         包->值[0] = 原->值[0]; 包->值[1] = 接;
         return vm_ref(VM_V_STREAM, 包);
     }
@@ -1596,6 +1602,14 @@ static vm_value 内建(vm_machine *机, vm_node *节点) {
 /* ---------- 方法调用 ---------- */
 
 static vm_value 调用方法(vm_machine *机, vm_method *方法, vm_value 这, vm_value *实参, int 实参数) {
+    /* M25 阶段C：中文异常栈影子帧（cjk_frame_*）。帧名用本函数栈缓冲，
+       打印发生在出帧前，指针生命周期安全；帧表自带深度上限截断。 */
+    char 帧名[512];
+    const char *类名 = (方法->所属 && 方法->所属->名) ? 方法->所属->名 : "";
+    snprintf(帧名, sizeof(帧名), "%s.%s", 类名, 方法->名 ? 方法->名 : "?");
+    int 帧标记 = cjk_frame_mark();
+    cjk_frame_push(帧名, 0);
+
     vm_帧 帧;
     memset(&帧, 0, sizeof(帧));
     帧.方法 = 方法;
@@ -1616,6 +1630,23 @@ static vm_value 调用方法(vm_machine *机, vm_method *方法, vm_value 这, v
     执行语句(机, 方法->体);
     vm_value 结果 = (机->信号 == 1) ? 机->信号值 : vm_null();
     if (机->信号 == 1) 机->信号 = 0;
+    /* M25 阶段C：顶层未捕获异常——先输出中文类名/消息与调用栈，再出帧。
+       深层帧由异常信号自然传播，只在最外层（帧标记==0）打印一次，避免重复。 */
+    if (机->信号 == 4 && 帧标记 == 0) {
+        const char *异常类名 = (机->异常对象 && 机->异常对象->类 && 机->异常对象->类->名)
+                ? 机->异常对象->类->名 : "异常";
+        char *消息 = NULL;
+        if (机->异常对象) {
+            vm_value 消息值 = 读字段(vm_ref(VM_V_OBJ, 机->异常对象), "消息");
+            if (消息值.kind != VM_V_NULL) 消息 = vm_到文本(机, 消息值);
+        }
+        fprintf(stderr, "未捕获异常：%s", 异常类名);
+        if (消息 && *消息) fprintf(stderr, "：%s", 消息);
+        fputc('\n', stderr);
+        free(消息);
+        cjk_frame_print();
+    }
+    cjk_frame_pop();
     机->当前行 = 旧行;
     机->帧栈顶 = 帧.下一;
     return 结果;
@@ -1680,7 +1711,10 @@ static vm_value 调用(vm_machine *机, vm_node *节点) {
 
 static void 执行语句(vm_machine *机, vm_node *节点) {
     if (!节点 || 机->信号) return;
-    if (节点->行 > 0) 机->当前行 = 节点->行;
+    if (节点->行 > 0) {
+        机->当前行 = 节点->行;
+        cjk_frame_set_line(节点->行);  /* M25 阶段C：影子栈行号随语句推进 */
+    }
     switch (节点->op) {
         case VMN_块: {
             vm_作用域 层; memset(&层, 0, sizeof(层));
@@ -1862,7 +1896,7 @@ static void 初始化对象模型(vm_machine *机) {
 
         /* 枚举：构造每个常量对象，调构造器，写 __枚举名，登记静态表，组装全部值数组。 */
         if (类->枚举 && 类->枚举常量数 > 0) {
-            vm_value *全体 = (vm_value *)calloc((size_t)类->枚举常量数, sizeof(vm_value));
+            vm_value *全体 = (vm_value *)vm_分配((size_t)类->枚举常量数 * sizeof(vm_value));
             for (int k = 0; k < 类->枚举常量数; k++) {
                 vm_object *对象 = 新对象(类);
                 vm_value 结果 = vm_ref(VM_V_OBJ, 对象);
@@ -1876,11 +1910,13 @@ static void 初始化对象模型(vm_machine *机) {
                 写静态(机, 键, 结果);
                 全体[k] = 结果;
             }
-            vm_array *数组 = (vm_array *)calloc(1, sizeof(vm_array));
+            vm_array *数组 = (vm_array *)vm_分配(sizeof(vm_array));
             数组->长度 = 类->枚举常量数;
             数组->元素类型 = VM_B_整数;
             数组->值 = 全体;
             类->枚举全部 = vm_ref(VM_V_ARRAY, 数组);
+            /* M25 阶段C：vm_class 在加载器 calloc 区，GC 不扫描；登记枚举全部槽为长期根。 */
+            cjk_gc_add_root(&类->枚举全部, sizeof(vm_value));
         }
 
         /* 静态字段：求值初值（null 初值取默认值），写静态表。 */
@@ -1922,16 +1958,17 @@ int vm_运行(vm_program *程序, FILE *输出) {
     }
     if (!入口) { fprintf(stderr, "运行错误：找不到「入口」。\n"); return 1; }
 
-    /* VM 求值栈与对象在 malloc 区，GC 默认扫不到；暂停自动回收，进程退出回收。
-       这与「双区扫描」的长期目标不同，属阶段2 原型限制。 */
-    cjk_gc_enter_thread();
+    /* M25 阶段C：求值栈在 C 栈上已被 GC 扫描覆盖；VM 对象、字段、绑定、作用域
+       已改由 cjk_gc_alloc 分配，静态字段与枚举全部槽已登记长期根，故不再暂停自动回收。 */
 
     vm_value 空实参[1] = { vm_null() };
     (void)调用方法(&机, 入口, vm_null(), 空实参, 0);
     fflush(输出);
 
-    if (机.信号 == 4 && !机.异常对象) {
-        fprintf(stderr, "运行错误：未捕获异常。\n");
+    /* M25 阶段C：有异常对象时调用方法已打印中文类名/消息/调用栈；无对象时在此兜底。
+       两种情况都是未捕获异常，退出码统一为 1（对齐 JVM）。 */
+    if (机.信号 == 4) {
+        if (!机.异常对象) fprintf(stderr, "运行错误：未捕获异常。\n");
         return 1;
     }
     return 0;

@@ -13,9 +13,8 @@ int main(int argc, char **argv) {
         return 2;
     }
     cjk_rt_init();
-    /* M24 阶段3：容器/对象在 VM 求值栈中，GC 保守扫描看不到；
-     * 解释执行期间暂停自动回收（原型策略，双区根扫描留后续）。 */
-    cjk_gc_enter_thread();
+    /* M25 阶段C：求值栈在 C 栈上由 GC 保守扫描覆盖；VM 自建对象已纳入 GC 堆，
+     * 静态表/枚举全部槽登记长期根。不再调用 cjk_gc_enter_thread() 暂停自动回收。 */
     cjk_set_source(argv[1]);
     /* M24 阶段4：平台层先解析全部命令行（Windows 直读 CommandLineToArgvW），
      * 再由 VM 过滤 `--` 之后的显式参数；默认不向程序透传（保持 35 课对拍口径）。 */
