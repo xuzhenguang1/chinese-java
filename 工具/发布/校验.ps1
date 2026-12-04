@@ -2038,6 +2038,20 @@ if ($含原生) {
                 失败项 ("原生 M25 " + $m25样例 + " 三方对拍") ("退出码 " + $LASTEXITCODE + "；" + ($m25输出 -join " "))
             }
         }
+        # M26：多文件字节码命令必须对用户开放，不能只存在于测试脚本直接调 Java 类的路径。
+        $cli输出 = Join-Path $root "构建\M26校验\工程.cjc"
+        New-Item -ItemType Directory -Force -Path (Split-Path $cli输出 -Parent) | Out-Null
+        $cli样例 = Join-Path $root "原生\测试\自举多文件样例"
+        $cli入口 = Join-Path $cli样例 "06主程序.java"
+        $cli其他 = @("01动物.java", "02问候.java", "03猫.java", "04中文问候.java", "05计算器.java") |
+            ForEach-Object { Join-Path $cli样例 $_ }
+        $cli参数 = @("原生", "编译模块字节码", $cli输出, $cli入口) + $cli其他
+        $cli文本 = 捕获输出 { & (Join-Path $root "cjc.ps1") @cli参数 }
+        if ($LASTEXITCODE -eq 0 -and (Test-Path $cli输出) -and $cli文本 -match '已生成字节码') {
+            Write-Host "原生 M25/M26：编译模块字节码 CLI 冒烟通过" -ForegroundColor Green
+        } else {
+            失败项 "原生 M26 编译模块字节码 CLI" ("退出码 " + $LASTEXITCODE + "；" + ($cli文本 -join " "))
+        }
     }
 
     运行 "原生补丁编译" {
@@ -2046,6 +2060,94 @@ if ($含原生) {
     $原生输出 = 新建临时目录 "M7校验\原生教程"
     运行 "中文javac 编译教程" {
         & "$root\工具\原生补丁\中文javac.ps1" -encoding UTF-8 -d $原生输出 (Get-ChildItem "$root\教程\*.java" | ForEach-Object { $_.FullName })
+    }
+}
+
+# 8.26) M26 交付对齐：反译往返、PowerShell 编码/语法、文档版本与口径。
+# 不依赖原生工具链，非 -含原生 的 CI 也会执行，避免交付文档漂移只能在本地发现。
+运行 "M26 反译往返" {
+    $目录 = 新建临时目录 "M26校验\反译"
+    $英文件 = Join-Path $目录 "样例.java"
+    $中目录 = Join-Path $目录 "中文"
+    New-Item -ItemType Directory -Force -Path $中目录 | Out-Null
+    $样例文本 = @'
+public class Sample {
+    public static void main(String[] args) {
+        int n = 3;
+        if (n > 0) {
+            System.out.println("ok:" + n);
+        }
+    }
+}
+'@
+    [System.IO.File]::WriteAllText($英文件, $样例文本, (New-Object System.Text.UTF8Encoding($false)))
+    $反译文本 = 捕获输出 { & (Join-Path $root "cjc.ps1") 反译 $英文件 -d $中目录 }
+    $检查文本 = 捕获输出 { & (Join-Path $root "cjc.ps1") 检查 $中目录 }
+    if ((Test-Path (Join-Path $中目录 "样例.java")) -and $反译文本 -match '反译完成' -and $检查文本 -match '检查通过') {
+        Write-Host "M26：反译往返（英文→中文→检查）通过" -ForegroundColor Green
+    } else {
+        失败项 "M26 反译往返" ("反译=" + ($反译文本 -join " ") + "；检查=" + ($检查文本 -join " "))
+    }
+    清空临时目录 $目录
+}
+
+运行 "M26 PowerShell 脚本 BOM 与语法" {
+    # Windows PowerShell 5.1 默认按 OEM/ANSI 解码 git 输出，中文文件名会变 mojibake。
+    $原输出编码 = [Console]::OutputEncoding
+    [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
+    try {
+        $脚本相对 = @(& git -c core.quotepath=false ls-files -- '*.ps1')
+    } finally {
+        [Console]::OutputEncoding = $原输出编码
+    }
+    $坏脚本 = @()
+    foreach ($相对 in $脚本相对) {
+        if (-not $相对) { continue }
+        $路径 = Join-Path $root ($相对 -replace '/', [IO.Path]::DirectorySeparatorChar)
+        if (-not (Test-Path $路径)) { $坏脚本 += "$相对 缺失"; continue }
+        $字节 = [System.IO.File]::ReadAllBytes($路径)
+        if ($字节.Length -lt 3 -or $字节[0] -ne 0xEF -or $字节[1] -ne 0xBB -or $字节[2] -ne 0xBF) {
+            $坏脚本 += "$相对 缺 UTF-8 BOM"
+            continue
+        }
+        $词元 = $null
+        $错误 = $null
+        [void][System.Management.Automation.Language.Parser]::ParseFile($路径, [ref]$词元, [ref]$错误)
+        if ($错误.Count -gt 0) { $坏脚本 += "$相对 语法错误 $($错误.Count) 处" }
+    }
+    if ($坏脚本.Count -eq 0) {
+        Write-Host ("M26：PowerShell 脚本 BOM 与语法通过（{0} 份）" -f $脚本相对.Count) -ForegroundColor Green
+    } else {
+        失败项 "M26 PowerShell 脚本 BOM 与语法" ($坏脚本 -join "；")
+    }
+}
+
+运行 "M26 文档版本与口径" {
+    $版本 = Get-Content (Join-Path $root "工具\版本.json") -Raw -Encoding UTF8 | ConvertFrom-Json
+    if ($版本.'扩展' -ne "0.15.0" -or $版本.'发布' -ne "1.6.2") {
+        失败项 "M26 版本单一源" "期望 扩展=0.15.0 / 发布=1.6.2，实际 $($版本.'扩展') / $($版本.'发布')"
+    }
+    $文档断言 = @(
+        @{ 名 = "README"; 文件 = "README.md"; 必 = @("产物双轨与跨平台字节码", "编译模块字节码", "macOS Mach-O job"); 禁 = @("（windows-latest + Temurin JDK 25）") },
+        @{ 名 = "语言规范"; 文件 = "语言规范.md"; 必 = @("`.cjc` 轨并存", "macOS Mach-O job"); 禁 = @("编译产物是标准 `.class`，任何 JVM 都能运行") },
+        @{ 名 = "速查表"; 文件 = "速查表.md"; 必 = @("编译模块字节码", "构建虚拟机"); 禁 = @() },
+        @{ 名 = "发布说明"; 文件 = "发布说明-1.6.2.md"; 必 = @("VS Code 扩展：0.15.0", "成员 52 / 声明 3 / 静态 56"); 禁 = @("VS Code 扩展：0.14.1", "成员 45 / 声明 3 / 静态 47") },
+        @{ 名 = "教程"; 文件 = "教程\教程.md"; 必 = @("chinese-java-0.15.0.vsix", "编译模块字节码"); 禁 = @("chinese-java-0.14.1.vsix") },
+        @{ 名 = "CHANGELOG"; 文件 = "CHANGELOG.md"; 必 = @("M12–M25", "DWARF 修复", "M25"); 禁 = @() },
+        @{ 名 = "ADR-027"; 文件 = "文档\原生\ADR\ADR-027-自建字节码VM跨平台路线.md"; 必 = @("ADR-028", "35 课没有网络用例"); 禁 = @("35 课网络必测项过不去", "阶段 2 补 VM 侧 socket 内建") },
+        @{ 名 = "路线图"; 文件 = "文档\原生\路线图.md"; 必 = @("M15–M25", "M25"); 禁 = @() }
+    )
+    foreach ($条目 in $文档断言) {
+        $路径 = Join-Path $root $条目.文件
+        if (-not (Test-Path $路径)) { 失败项 "M26 文档口径 $($条目.名)" "文件缺失"; continue }
+        $文本 = [System.IO.File]::ReadAllText($路径, [System.Text.Encoding]::UTF8)
+        $缺 = @($条目.必 | Where-Object { $文本 -notmatch [regex]::Escape($_) })
+        $旧 = @($条目.禁 | Where-Object { $文本 -match [regex]::Escape($_) })
+        if ($缺.Count -eq 0 -and $旧.Count -eq 0) {
+            Write-Host ("M26：文档口径 {0} 通过" -f $条目.名) -ForegroundColor Green
+        } else {
+            失败项 "M26 文档口径 $($条目.名)" ("缺：" + ($缺 -join "、") + "；残留：" + ($旧 -join "、"))
+        }
     }
 }
 

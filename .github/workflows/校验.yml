@@ -1,4 +1,5 @@
-# 双矩阵校验（M17）：Windows 跑非原生全量；Ubuntu 另跑 ELF 全量对拍。
+# 三平台校验：windows-latest / ubuntu-latest 双矩阵 + 独立 macOS Mach-O job（M17/M21/M24/M25）。
+# Windows 跑非原生全量；Ubuntu 另跑 ELF 全量对拍；macOS 跑 Mach-O/C VM 对拍与 dSYM DWARF 断言。
 # 原生补丁路线 B 依赖 JDK 内部 src.zip，CI 不跑，留在本地用 `-含原生` 回归。
 # ELF 资产（qemu/Alpine/musl）按 M14 报告的 URL + SHA256 现场下载并 cache，不入库二进制。
 name: 校验
