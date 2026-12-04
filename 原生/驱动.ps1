@@ -493,8 +493,9 @@ function 链接可执行 {
             # 本机 Windows 无 macOS SDK，此分支只在 CI 执行（G7：CI 实跑待环境）。
             $clangPP = Join-Path (Split-Path $clang -Parent) "clang++"
             if (-not (Test-Path $clangPP)) { $clangPP = "clang++" }
-            # M23：诊断确认模块 .o 含 DWARF 但最终 Mach-O 无（无 dSYM），丢失在链接。
-            # 显式 -g 要求 Apple clang/ld 把对象调试信息写入可执行文件（不依赖 @平台编译参数展开）。
+            # M23：Apple ld 默认不把 DWARF 嵌进最终 Mach-O，而是留下 N_OSO 引用中间 .o；
+            # 中间 .o 被本函数 finally 清理后，调试信息需由 dsymutil 物化为 dSYM。
+            # -g 仍保留，确保模块对象与运行时对象携带中文源名/行号。
             $输出 = & $clangPP -g --target=$darwinTarget @平台编译参数 $临时对象们 -lm @CXX链接库 -o $临时输出 2>&1
         } else {
             $clangPP = Join-Path (Split-Path $clang -Parent) "clang++.exe"
@@ -505,6 +506,20 @@ function 链接可执行 {
         }
         if ($LASTEXITCODE -eq 0 -and (Test-Path $临时输出)) {
             Copy-Item -LiteralPath $临时输出 -Destination $输出exe -Force
+            if ($目标Darwin) {
+                # M23 修复：在临时对象仍存在时生成 dSYM；Apple 平台调试信息以 dSYM 为准。
+                $dsymutil = & /usr/bin/xcrun --find dsymutil 2>$null
+                if (-not $dsymutil) { $dsymutil = "dsymutil" }
+                $dSYM输出 = $输出exe + ".dSYM"
+                if (Test-Path -LiteralPath $dSYM输出) {
+                    Remove-Item -LiteralPath $dSYM输出 -Recurse -Force -ErrorAction SilentlyContinue
+                }
+                $dSYM结果 = & $dsymutil $临时输出 -o $dSYM输出 2>&1
+                if ($LASTEXITCODE -ne 0) {
+                    [Console]::Error.WriteLine("Mach-O dSYM 生成失败：$($dSYM结果 -join ' ')")
+                    return $LASTEXITCODE
+                }
+            }
         }
         return $LASTEXITCODE
     } finally {

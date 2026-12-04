@@ -1,5 +1,6 @@
-﻿# M21 DWARF 断言（macOS Mach-O）：验证 LLVM 后端 Mach-O 产物含中文源文件名与行号（G7）。
-# 与 PE 版 检查调试信息.ps1 / ELF 版 检查调试信息Linux.ps1 口径一致；
+﻿# M23 修复（2026-12-04）：Apple ld 默认不把 DWARF 嵌入最终 Mach-O，而是以 N_OSO 引用中间 .o；
+# 驱动在链接后调用 dsymutil 物化 <产物>.dSYM，本断言改为检查 dSYM 中的中文源名/行号。
+# 与 PE 版 检查调试信息.ps1 / ELF 版 检查调试信息Linux.ps1 目标一致；
 # Mach-O 用 llvm-dwarfdump（--debug-line / --debug-info）替代 readelf（ADR-024 CJK_DWARFDUMP）。
 # 非 macOS 宿主按 G7 标注「CI 实跑待环境」退出 0，不虚报全绿。
 # 用法: pwsh -File 原生/测试/检查调试信息MachO.ps1 [-路径 <文件...>]
@@ -59,45 +60,43 @@ foreach ($文件 in $文件们) {
         $失败 += "$名：产物非 Mach-O 64"
         continue
     }
-    # M23：复制到纯 ASCII 路径再 dump（对齐 PE/ELF 检查，规避中文路径 ANSI 误读）。
+    # M23 修复：Apple 默认不把 DWARF 嵌入主产物；优先 dump 驱动生成的 dSYM。
+    # 复制到纯 ASCII 路径再 dump（规避中文路径 ANSI 误读；DWARF 内嵌源名与产物路径无关）。
     $读取macos = Join-Path $读取目录 ("obj{0}.macos" -f $序号)
     Copy-Item -LiteralPath $macos -Destination $读取macos -Force
-    $行转储 = & $dwarfdump --debug-line $读取macos 2>&1 | Out-String
-    $信息转储 = & $dwarfdump --debug-info $读取macos 2>&1 | Out-String
-    if ($行转储 -match '第01课|第34课|\.java' -and $信息转储 -match 'DW_TAG_compile_unit') {
+    $读取目标 = $读取macos
+    $dSYM源 = $macos + ".dSYM"
+    $dSYM存在 = Test-Path -LiteralPath $dSYM源
+    if ($dSYM存在) {
+        $读取目标 = Join-Path $读取目录 ("obj{0}.macos.dSYM" -f $序号)
+        if (Test-Path -LiteralPath $读取目标) {
+            Remove-Item -LiteralPath $读取目标 -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        Copy-Item -LiteralPath $dSYM源 -Destination $读取目标 -Recurse -Force
+        # llvm-dwarfdump 可直接读 dSYM bundle；显式落到 DWARF 二进制更稳。
+        $dSYM二进制 = Join-Path $读取目标 ("Contents/Resources/DWARF/obj{0}.macos" -f $序号)
+        if (Test-Path -LiteralPath $dSYM二进制) { $读取目标 = $dSYM二进制 }
+    }
+    $中文源名正则 = '[\u4e00-\u9fff].*\.java'
+    $行转储 = & $dwarfdump --debug-line $读取目标 2>&1 | Out-String
+    $信息转储 = & $dwarfdump --debug-info $读取目标 2>&1 | Out-String
+    $源名命中 = [bool](($行转储 -match $中文源名正则) -or ($信息转储 -match $中文源名正则))
+    $编译单元命中 = [bool]($信息转储 -match 'DW_TAG_compile_unit')
+    if ($源名命中 -and $编译单元命中) {
         $通过++
     } else {
-        $失败 += "$名：DWARF 中文源名/行号缺失"
+        $失败 += "$名：dSYM 中文源名/行号缺失（dSYM=$dSYM存在）"
         # M23 诊断：仅首例打印 line/info 转储片段与两项匹配结果（CI 上无输出无法定位）。
         if (-not $script:DWARF诊断已打印) {
-            $行匹配 = [bool]($行转储 -match '第01课|第34课|\.java')
-            $信息匹配 = [bool]($信息转储 -match 'DW_TAG_compile_unit')
-            Write-Output ("--- DWARF 首个失败诊断（{0}）line匹配={1} info匹配={2} ---" -f $名, $行匹配, $信息匹配)
+            Write-Output ("--- DWARF 首个失败诊断（{0}）dSYM存在={1} 源名命中={2} 编译单元命中={3} ---" -f $名, $dSYM存在, $源名命中, $编译单元命中)
+            Write-Output ("[dump目标] " + $读取目标)
             $行前 = ($行转储 -split "`n" | Where-Object { $_ -match '\.c|\.java|第|include_directories|file_names' } | Select-Object -First 6) -join ' | '
             Write-Output ("[debug-line 源名行] " + $行前.Substring(0, [Math]::Min(600, $行前.Length)))
             Write-Output ("[debug-info 前200] " + $信息转储.Substring(0, [Math]::Min(200, $信息转储.Length)).Replace("`n", ' '))
-            # M23：无过滤全量转储（不带 section 开关），判断是产物无 DWARF 还是 dump 口径不匹配。
-            $全转储 = & $dwarfdump $读取macos 2>&1 | Out-String
-            $全行 = ($全转储 -split "`n" | Where-Object { $_.Trim() -ne "" } | Select-Object -First 12) -join ' | '
-            Write-Output ("[dwarfdump 全量前12行] " + $全行.Substring(0, [Math]::Min(900, $全行.Length)))
-            # 检查 Mach-O 是否含 __DWARF 段（Apple clang 交叉编译时 DWARF 落此段）。
+            # 主产物无 DWARF 是 Apple 默认行为，仅作诊断，不作为失败条件。
             $段们 = & /usr/bin/objdump --macho --private-headers $读取macos 2>&1 | Out-String
             $含段 = [bool]($段们 -match '__DWARF|__debug_info|__debug_line')
-            Write-Output ("[Mach-O段含DWARF] " + $含段)
-            # M23：dump 缓存模块对象（若含 DWARF 则说明丢失在链接；若无则丢在编译）。
-            $模块缓存目录 = Join-Path $根目录 "构建/原生/缓存/模块-darwin"
-            $模块对象们 = @(Get-ChildItem -LiteralPath $模块缓存目录 -Filter "*.ll.o" -ErrorAction SilentlyContinue)
-            Write-Output ("[缓存模块对象数] " + $模块对象们.Count)
-            if ($模块对象们.Count -gt 0) {
-                $首个对象ASCII = Join-Path $读取目录 "mod0.o"
-                Copy-Item -LiteralPath $模块对象们[0].FullName -Destination $首个对象ASCII -Force
-                $模块转储 = & $dwarfdump --debug-info $首个对象ASCII 2>&1 | Out-String
-                $模块含DWARF = [bool]($模块转储 -match 'DW_TAG_compile_unit|debug_info contents:.+[0-9A-Fa-f]{6}')
-                Write-Output ("[缓存模块对象含DWARF] " + $模块含DWARF + " 名=" + $模块对象们[0].Name)
-            }
-            # M23：列出工作目录与产物同名的 dSYM（Apple 可能把 DWARF 挪进 dSYM）。
-            $dSYM们 = @(Get-ChildItem -LiteralPath $工作目录 -Directory -Filter "*.dSYM" -ErrorAction SilentlyContinue)
-            Write-Output ("[dSYM目录数] " + $dSYM们.Count)
+            Write-Output ("[Mach-O主产物段含DWARF] " + $含段 + "（Apple 默认外置，不作为失败条件）")
             $script:DWARF诊断已打印 = $true
         }
     }
