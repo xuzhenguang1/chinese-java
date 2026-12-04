@@ -10,9 +10,9 @@
 - [x] D4 阶段 D 签核（证据齐备，用户连续「继续」视为授权推进）
 - [x] E1–E2 性能基线与原始 CSV 落盘
 - [x] F1 全量 `校验.ps1 -含原生` EXIT=0，8.0–8.25 全绿（27m21s）
-- [ ] F2 末次三平台 CI：VM 步骤均 success 且 35/35
+- [x] F2 末次三平台 CI：VM 步骤均 success 且 35/35（run `47270498005`）
 - [x] F3 四件套 + `对拍报告.md` 齐备
-- [ ] F4 提交并推送，`git status -sb` = `## main...origin/main`
+- [x] F4 提交并推送，`git status -sb` = `## main...origin/main`
 
 ## 非目标（不参与勾选）
 
