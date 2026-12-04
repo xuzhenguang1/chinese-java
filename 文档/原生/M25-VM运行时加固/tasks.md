@@ -14,7 +14,7 @@
 ## 阶段 B · CI 证据对齐
 
 - [x] B1 手动触发 CI（run `47120728054`，HEAD `99c84bf`）
-- [x] B2 三平台 VM 步骤证据核对（Windows/Ubuntu/macOS 全 success；macOS job 仅 DWARF failure）
+- [x] B2 三平台 VM 步骤证据核对（历史阶段 B：VM 全 success、当时 macOS job 仅 DWARF failure；DWARF 已于 2026-12-04 修复）
 - [x] B3 证据回写 M24 对拍报告 §2.4
 
 ## 阶段 C · VM 运行时加固
@@ -40,7 +40,7 @@
 
 ## 阶段 F · 收口与交付
 
-- [x] F1 全量 `校验.ps1 -含原生` EXIT=0，8.0–8.25 全绿（24m51s；HEAD `e326db0`；见 `对拍报告.md`）
-- [x] F2 末次三平台 CI（run `47334142359` / HEAD `e326db0`，三平台 VM 步骤 success、35/35；见 `对拍报告.md`）
+- [x] F1 全量 `校验.ps1 -含原生` EXIT=0，8.0–8.25 全绿（23m56s；HEAD `72556de`；见 `对拍报告.md`）
+- [x] F2 末次三平台 CI（run `47339126508` / HEAD `72556de`，三 job 均 success、VM 35/35、macOS DWARF 2/2；见 `对拍报告.md`）
 - [x] F3 四件套 + 状态同步
-- [x] F4 提交并推送（验证 HEAD `e326db0` 已完成全量校验与三平台 CI 实跑）
+- [x] F4 提交并推送（验证 HEAD `72556de` 已完成全量校验与三平台 CI 实跑）

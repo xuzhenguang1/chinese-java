@@ -67,7 +67,7 @@
 - [x] T5.1 平台层 linux/darwin 分支 VM 编译验证（本机 `静态断言VM跨平台.ps1` 三平台 `-fsyntax-only` 全通过；真机由 CI）
 - [x] T5.2 POSIX 构建脚本 `工具/CI/构建虚拟机.sh`（平台宏/库分支 + 64MB 栈 + ASCII 临时目录）
 - [x] T5.3 ubuntu job：原生构建 VM + 35 课对拍（`校验VM跨平台.ps1` 接线）；G7 真机已回写 run `47114670690`：VM 步骤 success、35/35
-- [x] T5.4 macOS job：原生构建 VM + 35 课对拍；G7 真机已回写 run `47114670690`：VM 步骤 success、35/35，job 整体 failure 仅因 DWARF 中文行号已知遗留（M23）
+- [x] T5.4 macOS job：原生构建 VM + 35 课对拍；G7 真机已回写 run `47114670690`：VM 步骤 success、35/35；当时 job 整体 failure 仅因 DWARF 中文行号遗留（M23，2026-12-04 已修为 dSYM 2/2）
 - [x] T5.5 校验 8.23 三平台 VM 接线断言（CI 三 job + 脚本 + 本机静态断言，实测通过）
 
 ## 阶段 6：收口

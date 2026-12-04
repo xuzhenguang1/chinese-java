@@ -62,7 +62,7 @@
 ## 阶段 5（三平台）
 
 - [x] T5.3 证据：ubuntu job 加 `校验VM跨平台.ps1`（javac 前端 → 构建 VM → 35 课对拍）；G7 真机已回写 run `47114670690`：VM 步骤 success、35/35
-- [x] T5.4 证据：macOS job 加同脚本；G7 真机已回写 run `47114670690`：VM 步骤 success、35/35，job 整体 failure 仅因 DWARF 中文行号已知遗留（M23）；本机 Windows 静态断言全通过
+- [x] T5.4 证据：macOS job 加同脚本；G7 真机已回写 run `47114670690`：VM 步骤 success、35/35；当时 job 整体 failure 仅因 DWARF 中文行号遗留（M23，2026-12-04 已修为 dSYM 2/2）；本机 Windows 静态断言全通过
 - [x] T5.5 证据：`静态断言VM跨平台.ps1` 本机全通过（三平台宏互斥 + VM 三源三平台语法 + 格式魔数平台无关）；8.23 断言接线实测通过
 
 ## 阶段 6（收口）
