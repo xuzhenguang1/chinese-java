@@ -114,6 +114,15 @@ public final class 前端主程序 {
                     System.exit(编译模块(根目录, 词表数据, 参数[2], 参数[3],
                             java.util.Arrays.copyOfRange(参数, 4, 参数.length), true));
                 }
+                case "编译模块字节码" -> {
+                    // 参数：<输出 .cjc> <入口源文件> <其他源文件...>
+                    if (参数.length < 5) {
+                        显示用法();
+                        System.exit(2);
+                    }
+                    System.exit(编译模块字节码(根目录, 词表数据, 参数[2], 参数[3],
+                            java.util.Arrays.copyOfRange(参数, 4, 参数.length)));
+                }
                 default -> {
                     System.out.println("未知前端命令：" + 命令);
                     显示用法();
@@ -1012,6 +1021,51 @@ public final class 前端主程序 {
         }
     }
 
+    /** M25 阶段D：多文件共享分析 → 单个 .cjc，供 Java 字节码解释器与 C VM 共同消费。 */
+    private static int 编译模块字节码(Path 根目录, 词表 词表, String 输出字节码,
+                                     String 入口源, String[] 其他源) {
+        java.util.List<Path> 路径列表 = new java.util.ArrayList<>();
+        Path 入口 = Paths.get(入口源);
+        if (!入口.isAbsolute()) {
+            入口 = Paths.get(".").toAbsolutePath().normalize().resolve(入口源).normalize();
+        }
+        路径列表.add(入口);
+        for (String 源 : 其他源) {
+            Path p = Paths.get(源);
+            if (!p.isAbsolute()) {
+                p = Paths.get(".").toAbsolutePath().normalize().resolve(源).normalize();
+            }
+            路径列表.add(p);
+        }
+        诊断 诊断 = new 诊断();
+        中间代码.程序 程序;
+        try {
+            程序 = 分析模块程序(根目录, 路径列表, 词表, 诊断, 入口);
+        } catch (IOException 异常) {
+            System.err.println("错误：读取源文件失败 " + 异常.getMessage());
+            return 2;
+        }
+        if (程序 == null) {
+            return 1;
+        }
+        try {
+            byte[] 字节 = new 字节码生成器(程序).生成();
+            Path 输出 = Paths.get(输出字节码).toAbsolutePath().normalize();
+            if (输出.getParent() != null) {
+                Files.createDirectories(输出.getParent());
+            }
+            Files.write(输出, 字节);
+            System.out.println("已生成字节码：" + 输出);
+            return 0;
+        } catch (字节码异常 异常) {
+            System.err.println("错误 字节码：" + 异常.getMessage());
+            return 1;
+        } catch (IOException 异常) {
+            System.err.println("错误：写入字节码文件失败 " + 异常.getMessage());
+            return 2;
+        }
+    }
+
     private static 标记.源文件 读取(Path 路径, 词表 词表, 诊断 诊断) throws IOException {
         String 源码 = Files.readString(路径, StandardCharsets.UTF_8);
         if (!源码.isEmpty() && 源码.charAt(0) == '\uFEFF') {
@@ -1061,5 +1115,6 @@ public final class 前端主程序 {
         System.out.println("  前端主程序 编译字节码 <根目录> <源文件> <输出 .cjc 文件>");
         System.out.println("  前端主程序 编译模块 <根目录> <输出 C> <入口源文件> <其他源文件...>");
         System.out.println("  前端主程序 编译模块LLVM <根目录> <输出 IR> <入口源文件> <其他源文件...>");
+        System.out.println("  前端主程序 编译模块字节码 <根目录> <输出 .cjc> <入口源文件> <其他源文件...>");
     }
 }

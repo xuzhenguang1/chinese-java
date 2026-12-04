@@ -726,12 +726,12 @@ if ($含原生) {
         失败项 "原生 M0 词表副本" "原生目录下存在词表副本：$($词表副本.FullName -join '；')"
     }
     $adr文件 = @(Get-ChildItem (Join-Path $root "文档\原生\ADR") -Filter "ADR-*.md" -File -ErrorAction SilentlyContinue)
-    # M24：ADR-026（全平台自举，已 Superseded）与 ADR-027（自建字节码 VM 路线，Accepted）
+    # M24：ADR-026（Superseded）与 ADR-027（Accepted）；M25 D3：ADR-028（socket 降级为非目标，Accepted）。
     # 同为已归档的决策记录，计入齐备数量；作废不等于删除，历史决策仍需可追溯。
-    if ($adr文件.Count -eq 27) {
-        Write-Host "原生 M0：ADR 27 份齐备（含 ADR-026 Superseded / ADR-027 Accepted）" -ForegroundColor Green
+    if ($adr文件.Count -eq 28) {
+        Write-Host "原生 M0：ADR 28 份齐备（含 ADR-026 Superseded / ADR-027、ADR-028 Accepted）" -ForegroundColor Green
     } else {
-        失败项 "原生 M0 ADR" "ADR 数量应为 27，实际 $($adr文件.Count)"
+        失败项 "原生 M0 ADR" "ADR 数量应为 28，实际 $($adr文件.Count)"
     }
 
     # 8.1) 原生 M1：35 课 Token/AST、黄金快照可重复、词法/语法/新手提示反例
@@ -2008,6 +2008,36 @@ if ($含原生) {
         Write-Host "原生 M24：ADR-027、四件套与对拍报告齐备（阶段 6 收口）" -ForegroundColor Green
     } else {
         失败项 "原生 M24 文档收口" ("缺少：" + ($m24文档缺 -join "、"))
+    }
+
+    # 8.25) 原生 M25：多文件模块三方对拍（示例工程 10 源 + M18 六源）。
+    # 多源经「编译模块字节码」合成单个 .cjc，JVM 解释器 / Java 字节码解释器 / C VM 三方一致。
+    $m25文档们 = @(
+        "文档\原生\ADR\ADR-028-socket内建降级为非目标.md",
+        "文档\原生\M25-VM运行时加固\详细计划.md",
+        "文档\原生\M25-VM运行时加固\C1-GC接口与求值栈设计.md",
+        "文档\原生\M25-VM运行时加固\C2-C5实跑报告.md",
+        "文档\原生\M25-VM运行时加固\D1-D3实跑报告.md",
+        "文档\原生\M25-VM运行时加固\性能基线.md",
+        "文档\原生\M25-VM运行时加固\性能基线数据.csv"
+    )
+    $m25文档缺 = @($m25文档们 | Where-Object { -not (Test-Path (Join-Path $root $_)) })
+    if ($m25文档缺.Count -gt 0) {
+        失败项 "原生 M25 文档齐备" ("缺失：" + ($m25文档缺 -join "、"))
+    }
+    $m25脚本 = Join-Path $root "原生\测试\对拍模块VM.ps1"
+    $m25前端文本 = [System.IO.File]::ReadAllText((Join-Path $root "原生\前端\src\中文\原生\前端\前端主程序.java"), [System.Text.Encoding]::UTF8)
+    if (-not (Test-Path $m25脚本) -or $m25前端文本 -notmatch '编译模块字节码') {
+        失败项 "原生 M25 多文件 VM 接线" "缺少对拍模块VM.ps1 或前端编译模块字节码命令"
+    } else {
+        foreach ($m25样例 in @("示例工程", "自举多文件")) {
+            $m25输出 = 捕获输出 { & $m25脚本 -根目录 $root -类目录 $m19类目录 -样例 $m25样例 }
+            if ($LASTEXITCODE -eq 0 -and $m25输出 -match '三方一致') {
+                Write-Host ("原生 M25：{0} 多文件三方对拍通过" -f $m25样例) -ForegroundColor Green
+            } else {
+                失败项 ("原生 M25 " + $m25样例 + " 三方对拍") ("退出码 " + $LASTEXITCODE + "；" + ($m25输出 -join " "))
+            }
+        }
     }
 
     运行 "原生补丁编译" {
