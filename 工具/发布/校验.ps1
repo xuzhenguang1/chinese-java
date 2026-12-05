@@ -2196,6 +2196,31 @@ if (Test-Path $发布脚本) {
     失败项 "M27 发布完整性" "发布脚本不存在：$发布脚本"
 }
 
+# 8.29) M27 T10：registry 签名与供应链校验接线（静态断言；三路径实跑由 8.20 对拍脚本覆盖）。
+$依赖解析源码 = [System.IO.File]::ReadAllText((Join-Path $root "工具\cjc\依赖清单.java"), [System.Text.Encoding]::UTF8)
+$registry对拍源码 = [System.IO.File]::ReadAllText((Join-Path $root "原生\测试\对拍包管理Registry.ps1"), [System.Text.Encoding]::UTF8)
+$adr030路径 = Join-Path $root "文档\原生\ADR\ADR-030-registry签名与供应链校验.md"
+if (Test-Path $adr030路径) {
+    $adr030源码 = [System.IO.File]::ReadAllText($adr030路径, [System.Text.Encoding]::UTF8)
+    $实现必需 = @('取签名文本', '验签(', '.sig', '签名缺失', '签名格式错误', '签名校验失败', '公钥文件不存在')
+    $对拍必需 = @('有效 Ed25519 .sig 验签', 'pub.pem', 'valid.sig', '签名缺失', '签名格式错误', '签名校验失败')
+    $ADR必需 = @('Ed25519', '.sig', '签名缺失', '签名格式错误', '签名校验失败', '不联网取公钥')
+    $实现缺 = @($实现必需 | Where-Object { $依赖解析源码 -notmatch [regex]::Escape($_) })
+    $对拍缺 = @($对拍必需 | Where-Object { $registry对拍源码 -notmatch [regex]::Escape($_) })
+    $ADR缺 = @($ADR必需 | Where-Object { $adr030源码 -notmatch [regex]::Escape($_) })
+    if ($实现缺.Count -eq 0 -and $对拍缺.Count -eq 0 -and $ADR缺.Count -eq 0) {
+        Write-Host "M27：registry 签名接线齐备（.sig 载体 + 三类中文诊断 + 三路径对拍）" -ForegroundColor Green
+    } else {
+        $详情 = @()
+        if ($实现缺.Count -gt 0) { $详情 += "实现缺：" + ($实现缺 -join "、") }
+        if ($对拍缺.Count -gt 0) { $详情 += "对拍缺：" + ($对拍缺 -join "、") }
+        if ($ADR缺.Count -gt 0) { $详情 += "ADR 缺：" + ($ADR缺 -join "、") }
+        失败项 "M27 registry 签名" "接线断言未齐备" ($详情 -join "；")
+    }
+} else {
+    失败项 "M27 registry 签名" "ADR-030 不存在：$adr030路径"
+}
+
 Write-Host ""
 if ($失败.Count -eq 0) {
     Write-Host "全部校验通过。" -ForegroundColor Green

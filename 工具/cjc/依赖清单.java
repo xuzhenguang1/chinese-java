@@ -18,6 +18,11 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.Signature;
+import java.security.KeyFactory;
+import java.security.PublicKey;
+import java.security.spec.X509EncodedKeySpec;
+import java.util.Base64;
 import java.time.Duration;
 import java.util.*;
 import java.util.stream.Stream;
@@ -122,10 +127,17 @@ public class 依赖清单 {
         String 包名;
         String 版本;
         String 入口文本;
+        String 公钥文本;              // M27 ADR-030：可选，本地 Ed25519 公钥 PEM 路径
         final List<String> 源目录文本们 = new ArrayList<>();
         final List<依赖> 依赖们 = new ArrayList<>();
         Path 路径;
         Path 目录;
+
+        /** 解析后的公钥绝对路径；未配置或子清单未继承时返回 null（兼容口径）。 */
+        Path 公钥路径() {
+            if (公钥文本 == null) return null;
+            return 目录.resolve(公钥文本).toAbsolutePath().normalize();
+        }
     }
 
     static final class 闭包 {
@@ -188,6 +200,13 @@ public class 依赖清单 {
                     if (t.length != 2) throw 错(路径, 行号, "源目录 后需跟一个相对路径");
                     m.源目录文本们.add(t[1]);
                 }
+                case "公钥" -> {
+                    // M27 ADR-030：可选，Ed25519 公钥 PEM 路径（相对本清单目录）。
+                    // 未配置时沿用 M21 SHA256 口径；配置后该清单的所有库依赖必须验签。
+                    if (t.length != 2) throw 错(路径, 行号, "公钥 后需跟一个公钥文件路径");
+                    if (m.公钥文本 != null) throw 错(路径, 行号, "公钥 重复");
+                    m.公钥文本 = t[1];
+                }
                 case "依赖" -> {
                     if (t.length == 6 && t[2].equals("路径") && t[4].equals("版本")) {
                         // M15：依赖 <名称> 路径 <相对路径> 版本 <精确版本>（零回退）
@@ -204,8 +223,11 @@ public class 依赖清单 {
                         throw 错(路径, 行号, "依赖 格式应为：依赖 <名称> 路径 <相对路径> 版本 <版本> 或 依赖 <名称> 库 <包名> 版本 <范围>");
                     }
                 }
-                default -> throw 错(路径, 行号, "未知指令「" + t[0] + "」，可用：包名/版本/入口/源目录/依赖");
+                default -> throw 错(路径, 行号, "未知指令「" + t[0] + "」，可用：包名/版本/入口/源目录/公钥/依赖");
             }
+        }
+        if (m.公钥文本 != null && !Files.isRegularFile(m.公钥路径())) {
+            throw 错(路径, 0, "公钥文件不存在：" + m.公钥路径() + "（公钥 " + m.公钥文本 + "）");
         }
         if (m.包名 == null) throw 错(路径, 0, "缺少 包名 指令");
         if (m.版本 == null) throw 错(路径, 0, "缺少 版本 指令");
@@ -364,13 +386,14 @@ public class 依赖清单 {
         }
     }
 
-    /** 远程下载满足范围的最高版本到 registry 缓存目录（元数据 + 归档 + SHA256 校验）。 */
-    private static void 下载包(String base, String 包名, 范围 req, Path 包目录) throws IOException, 清单错误 {
+    /** 远程下载满足范围的最高版本到 registry 缓存目录（元数据 + 归档 + SHA256 + 可选 Ed25519 验签）。 */
+    private static void 下载包(String base, String 包名, 范围 req, Path 包目录, Path 公钥路径) throws IOException, 清单错误 {
         String 根 = base.endsWith("/") ? base : base + "/";
         String 元URL = 根 + 包名 + "/versions.txt";
         String 元文本 = http取文本(元URL);
         List<版本> 候选 = new ArrayList<>();
         Map<String, String> 版本到哈希 = new HashMap<>();
+        Map<String, String> 版本到签名 = new HashMap<>();   // M27 ADR-030：第三列为 .sig 文件名或内联 Ed25519 签名（base64）
         for (String 行 : 元文本.split("\\r?\\n")) {
             String s = 行.trim();
             if (s.isEmpty() || s.startsWith("#")) continue;
@@ -380,6 +403,7 @@ public class 依赖清单 {
                 版本 v = 版本.解析(t[0]);
                 候选.add(v);
                 版本到哈希.put(v.原文, t[1].toUpperCase(Locale.ROOT));
+                if (t.length >= 3) 版本到签名.put(v.原文, t[2]);
             } catch (清单错误 忽略) { /* 跳过非法元数据行 */ }
         }
         List<版本> 匹配 = 候选.stream().filter(req::匹配).sorted(Comparator.reverseOrder()).toList();
@@ -394,7 +418,62 @@ public class 依赖清单 {
         if (期望 != null && !期望.equals(实际)) {
             throw new 清单错误("校验和不符：" + 归URL + " 期望 " + 期望 + "，实际 " + 实际);
         }
+        // M27 ADR-030：配置了公钥时必须验签；覆盖「包字节 + 包名 + 版本」三元组防重放。
+        if (公钥路径 != null) {
+            String 签名项 = 版本到签名.get(选.原文);
+            String 签名文本 = 取签名文本(签名项, 根, 包名);
+            验签(归档, 包名, 选.原文, 签名文本, 公钥路径, 归URL);
+        }
         解压(归档, 包目录.resolve(选.原文));  // 缓存落本地，命中即离线可复现
+    }
+
+    /** M27 ADR-030：第三列 .sig 文件名走同目录 HTTP 读取；内联 base64 直接返回。 */
+    private static String 取签名文本(String 签名项, String 根, String 包名) throws 清单错误 {
+        if (签名项 == null || 签名项.isBlank()) return null;
+        String s = 签名项.trim();
+        if (!s.endsWith(".sig")) return s;
+        if (s.contains("/") || s.contains("\\") || s.contains("..")) {
+            throw new 清单错误("签名格式错误：签名文件名非法「" + s + "」（只允许同目录 .sig 文件名）");
+        }
+        return http取文本(根 + 包名 + "/" + s).trim();
+    }
+
+    /** M27 ADR-030：Ed25519 验签。签名缺失/格式错/校验失败均给中文诊断，退出码 2。 */
+    private static void 验签(byte[] 归档, String 包名, String 版本, String 签名文本, Path 公钥路径, String 归URL)
+            throws 清单错误 {
+        if (签名文本 == null || 签名文本.isBlank()) {
+            throw new 清单错误("签名缺失：" + 归URL + " 未配置签名，但本工程已配置公钥 " + 公钥路径);
+        }
+        byte[] 签名字节;
+        try {
+            String 规范签名 = 签名文本.trim().replaceAll("\\s", "");
+            签名字节 = Base64.getDecoder().decode(规范签名);
+        } catch (IllegalArgumentException e) {
+            throw new 清单错误("签名格式错误：" + 归URL + " 的签名不是合法 Base64");
+        }
+        try {
+            byte[] pem = Files.readAllBytes(公钥路径);
+            String pem文本 = new String(pem, StandardCharsets.UTF_8)
+                    .replace("-----BEGIN PUBLIC KEY-----", "")
+                    .replace("-----END PUBLIC KEY-----", "")
+                    .replaceAll("\\s", "");
+            PublicKey 公钥 = KeyFactory.getInstance("Ed25519")
+                    .generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode(pem文本)));
+            Signature 验 = Signature.getInstance("Ed25519");
+            验.initVerify(公钥);
+            验.update(包名.getBytes(StandardCharsets.UTF_8));
+            验.update((byte) 0);
+            验.update(版本.getBytes(StandardCharsets.UTF_8));
+            验.update((byte) 0);
+            验.update(归档);
+            if (!验.verify(签名字节)) {
+                throw new 清单错误("签名校验失败：" + 归URL + "（包 " + 包名 + " 版本 " + 版本 + "）");
+            }
+        } catch (清单错误 e) {
+            throw e;
+        } catch (Exception e) {
+            throw new 清单错误("公钥文件无效：" + 公钥路径 + "（" + e.getClass().getSimpleName() + "）");
+        }
     }
 
     /** 库模式：求解本地 registry（命中即不联网），无解时按 CJK_REGISTRY_URL 远程下载。 */
@@ -416,7 +495,7 @@ public class 依赖清单 {
             throw new 清单错误("范围无解：依赖「" + d.名称 + "」要求 " + d.版本文本
                     + "，本地可用版本 [" + 全部 + "]，且未配置 CJK_REGISTRY_URL");
         }
-        下载包(base, 包名, req, 包目录);
+        下载包(base, 包名, req, 包目录, 父.公钥路径());
         匹配 = 可用版本(包目录).stream().filter(req::匹配)
                 .sorted(Comparator.reverseOrder()).toList();
         if (匹配.isEmpty()) {
