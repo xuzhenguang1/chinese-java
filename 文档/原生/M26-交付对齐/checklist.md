@@ -28,8 +28,8 @@
 
 ## S4 复验收口
 
-- [ ] 全量 `校验.ps1 -含原生` EXIT=0，8.0–8.26 全绿
-- [ ] 三平台 CI 三 job 全绿，VM 35/35，macOS DWARF 2/2
-- [ ] M26 对拍报告 / 路线图 / CHANGELOG 证据回写
-- [ ] 9 项审计问题逐条关账
+- [x] 全量 `校验.ps1 -含原生` EXIT=0，8.0–8.26 全绿
+- [x] 三平台 CI 三 job 全绿，VM 35/35，macOS DWARF 2/2
+- [x] M26 对拍报告 / 路线图 / CHANGELOG 证据回写
+- [x] 9 项审计问题逐条关账
 - [ ] 提交推送，`git status -sb` = `## main...origin/main`
