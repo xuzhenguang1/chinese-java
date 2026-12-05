@@ -32,4 +32,4 @@
 - [x] 三平台 CI 三 job 全绿，VM 35/35，macOS DWARF 2/2
 - [x] M26 对拍报告 / 路线图 / CHANGELOG 证据回写
 - [x] 9 项审计问题逐条关账
-- [ ] 提交推送，`git status -sb` = `## main...origin/main`
+- [x] 提交推送，`git status -sb` = `## main...origin/main`（提交 `f13c7bb`）
