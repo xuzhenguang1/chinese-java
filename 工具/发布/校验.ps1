@@ -726,12 +726,13 @@ if ($含原生) {
         失败项 "原生 M0 词表副本" "原生目录下存在词表副本：$($词表副本.FullName -join '；')"
     }
     $adr文件 = @(Get-ChildItem (Join-Path $root "文档\原生\ADR") -Filter "ADR-*.md" -File -ErrorAction SilentlyContinue)
-    # M24：ADR-026（Superseded）与 ADR-027（Accepted）；M25 D3：ADR-028（socket 降级为非目标，Accepted）。
+    # M24：ADR-026（Superseded）与 ADR-027（Accepted）；M25 D3：ADR-028（socket 降级非目标，M27 起 Superseded）；
+    # M27：ADR-029（VM 标准库完整能力，取代 ADR-028）、ADR-030（registry 签名）。
     # 同为已归档的决策记录，计入齐备数量；作废不等于删除，历史决策仍需可追溯。
-    if ($adr文件.Count -eq 28) {
-        Write-Host "原生 M0：ADR 28 份齐备（含 ADR-026 Superseded / ADR-027、ADR-028 Accepted）" -ForegroundColor Green
+    if ($adr文件.Count -eq 30) {
+        Write-Host "原生 M0：ADR 30 份齐备（含 ADR-026/028 Superseded / ADR-027、029、030 Accepted）" -ForegroundColor Green
     } else {
-        失败项 "原生 M0 ADR" "ADR 数量应为 28，实际 $($adr文件.Count)"
+        失败项 "原生 M0 ADR" "ADR 数量应为 30，实际 $($adr文件.Count)"
     }
 
     # 8.1) 原生 M1：35 课 Token/AST、黄金快照可重复、词法/语法/新手提示反例
@@ -2150,6 +2151,30 @@ public class Sample {
             失败项 "M26 文档口径 $($条目.名)" ("缺：" + ($缺 -join "、") + "；残留：" + ($旧 -join "、"))
         }
     }
+}
+
+# 8.27) M27：发布包默认跨平台轨完整性（静态断言，避免发布 zip 里 .cjc 轨不可用）。
+$发布脚本 = Join-Path $root "工具\发布\发布.ps1"
+if (Test-Path $发布脚本) {
+    $发布文本 = [System.IO.File]::ReadAllText($发布脚本, [System.Text.Encoding]::UTF8)
+    $必需复制 = @(
+        "原生\驱动.ps1", "原生\运行时\cjkrt.h", "原生\运行时\cjk_platform.h",
+        "原生\运行时\cjkrt.c", "原生\运行时\gc.c", "原生\运行时\值.c",
+        "原生\运行时\文本.c", "原生\运行时\集合.c", "原生\运行时\文件.c", "原生\运行时\标准库.c",
+        "原生\虚拟机\cjc_vm.h", "原生\虚拟机\vm加载.c", "原生\虚拟机\vm执行.c",
+        "原生\虚拟机\vm主.c", "原生\虚拟机\构建虚拟机.ps1",
+        "原生\前端\src", "原生\中间表示\src", "原生\后端C\src", "原生\后端LLVM\src", "原生\后端字节码\src",
+        "原生\工具\词表桥接.ps1", "工具\cjc\方法糖.txt", "工具\cjc\诊断中文表.txt", "工具\cjc\词表.psm1",
+        "构建\原生\前端\classes", "示例\hello.java"
+    )
+    $缺复制 = @($必需复制 | Where-Object { $发布文本 -notmatch [regex]::Escape($_) })
+    if ($缺复制.Count -eq 0) {
+        Write-Host "M27：发布脚本含默认跨平台轨全部运行必需文件（26 项）" -ForegroundColor Green
+    } else {
+        失败项 "M27 发布完整性" ("发布脚本缺少复制项：" + ($缺复制 -join "、"))
+    }
+} else {
+    失败项 "M27 发布完整性" "发布脚本不存在：$发布脚本"
 }
 
 Write-Host ""

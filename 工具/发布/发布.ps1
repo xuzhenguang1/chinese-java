@@ -106,8 +106,57 @@ if (Test-Path $发布说明) {
 复制 (Join-Path $root "教程") $暂存
 复制 (Join-Path $root "示例") $暂存
 
+# M27：默认跨平台轨（.cjc + C VM）的运行必需文件。
+# cjc.ps1 把所有「原生」子命令转发到 原生\驱动.ps1；不随包分发则该轨完全不可用。
+# 只复制运行链必需源，不复制原生\测试\快照等大体积证据文件。
+New-Item -ItemType Directory -Force (Join-Path $暂存 "原生\运行时") | Out-Null
+New-Item -ItemType Directory -Force (Join-Path $暂存 "原生\虚拟机") | Out-Null
+New-Item -ItemType Directory -Force (Join-Path $暂存 "原生\工具") | Out-Null
+# 显式完整路径（不用变量插值）：8.27 静态断言逐项核对这些字面量，防止复制清单被悄悄删减。
+复制 (Join-Path $root "原生\驱动.ps1") (Join-Path $暂存 "原生")
+# 前端 javac 源码：驱动的 确保前端已编译 需要这 5 个 src 目录（23 个 .java）。
+复制 (Join-Path $root "原生\前端\src") (Join-Path $暂存 "原生\前端")
+复制 (Join-Path $root "原生\中间表示\src") (Join-Path $暂存 "原生\中间表示")
+复制 (Join-Path $root "原生\后端C\src") (Join-Path $暂存 "原生\后端C")
+复制 (Join-Path $root "原生\后端LLVM\src") (Join-Path $暂存 "原生\后端LLVM")
+复制 (Join-Path $root "原生\后端字节码\src") (Join-Path $暂存 "原生\后端字节码")
+# 词表桥接：原生前端运行时读取单一数据源，不复制词表。
+复制 (Join-Path $root "原生\工具\词表桥接.ps1") (Join-Path $暂存 "原生\工具")
+# 预置已编译前端 classes：驱动的 确保前端已编译 若发现源码比 .已编译 新会重新 javac，
+# 而 javac.exe 在非 UTF-8 ACP 的机器上无法正确接收中文 .java 源文件名（历史坑，CI 靠系统 ACP=65001 绕过）。
+# 分发包自带 classes 且时间戳新于源码，即可跳过该步，开箱即用。
+New-Item -ItemType Directory -Force (Join-Path $暂存 "构建\原生\前端\classes") | Out-Null
+$已编译类目录 = Join-Path $root "构建\原生\前端\classes"
+if (Test-Path $已编译类目录) {
+    Copy-Item -Path (Join-Path $已编译类目录 "*") -Destination (Join-Path $暂存 "构建\原生\前端\classes") -Recurse -Force
+} else {
+    Write-Error "找不到已编译前端 classes（$已编译类目录）；请先运行一次 .\cjc.ps1 原生 检查"
+    exit 2
+}
+复制 (Join-Path $root "原生\运行时\cjkrt.h") (Join-Path $暂存 "原生\运行时")
+复制 (Join-Path $root "原生\运行时\cjk_platform.h") (Join-Path $暂存 "原生\运行时")
+复制 (Join-Path $root "原生\运行时\cjk_platform.c") (Join-Path $暂存 "原生\运行时")
+复制 (Join-Path $root "原生\运行时\cjkrt.c") (Join-Path $暂存 "原生\运行时")
+复制 (Join-Path $root "原生\运行时\gc.c") (Join-Path $暂存 "原生\运行时")
+复制 (Join-Path $root "原生\运行时\值.c") (Join-Path $暂存 "原生\运行时")
+复制 (Join-Path $root "原生\运行时\文本.c") (Join-Path $暂存 "原生\运行时")
+复制 (Join-Path $root "原生\运行时\集合.c") (Join-Path $暂存 "原生\运行时")
+复制 (Join-Path $root "原生\运行时\文件.c") (Join-Path $暂存 "原生\运行时")
+复制 (Join-Path $root "原生\运行时\标准库.c") (Join-Path $暂存 "原生\运行时")
+复制 (Join-Path $root "原生\虚拟机\cjc_vm.h") (Join-Path $暂存 "原生\虚拟机")
+复制 (Join-Path $root "原生\虚拟机\vm加载.c") (Join-Path $暂存 "原生\虚拟机")
+复制 (Join-Path $root "原生\虚拟机\vm执行.c") (Join-Path $暂存 "原生\虚拟机")
+复制 (Join-Path $root "原生\虚拟机\vm主.c") (Join-Path $暂存 "原生\虚拟机")
+复制 (Join-Path $root "原生\虚拟机\构建虚拟机.ps1") (Join-Path $暂存 "原生\虚拟机")
+# 最小 .cjc 示例：ASCII 文件名避免中文文件名在非 UTF-8 ACP 机器上传给 exe 时乱码。
+# 源文件内容仍是中文 Java（类名/打印文本为中文），仅文件名用 ASCII。
+Copy-Item -LiteralPath (Join-Path $root "示例\你好世界.java") -Destination (Join-Path $暂存 "示例\hello.java") -Force
+
 New-Item -ItemType Directory -Force (Join-Path $暂存 "工具\cjc") | Out-Null
 Copy-Item "$root\工具\cjc\Cjc.java", "$root\工具\cjc\关键字表.txt", "$root\工具\cjc\近义词典.txt", "$root\工具\cjc\词林.txt", "$root\工具\cjc\词典源.json", "$root\工具\cjc\词典源.py", "$root\工具\cjc\同步词表.ps1", "$root\工具\cjc\词典更新.ps1", "$root\工具\cjc\提交前检查.ps1" `
+    (Join-Path $暂存 "工具\cjc") -Force
+# 原生前端词表桥接读取这 3 份词表（此前只随 Cjc 路线分发，缺则「原生 编译字节码」失败）。
+Copy-Item "$root\工具\cjc\方法糖.txt", "$root\工具\cjc\诊断中文表.txt", "$root\工具\cjc\词表.psm1" `
     (Join-Path $暂存 "工具\cjc") -Force
 
 复制 (Join-Path $root "工具\版本.json") (Join-Path $暂存 "工具")
