@@ -791,6 +791,25 @@ if ($含原生) {
         失败项 "原生 M1 反例" "$m1反例失败 条未命中"
     }
 
+    # M27 T06：CJK001 严格粘连模式——默认启发式零回退 + 严格模式抓全新标识符 + 排除词不误报。
+    $排除词表 = Join-Path $root "工具\cjc\粘连排除词.txt"
+    $严格源 = Join-Path $m1反例目录 "11严格粘连.java"
+    # 默认模式：教程零回退（前面 35/35 已覆盖）；严格模式对教程也必须零误报。
+    $严格教程输出 = 捕获输出 { & java "-Dfile.encoding=UTF-8" (Join-Path $root "工具\cjc\Cjc.java") 检查 (Join-Path $root "教程") --严格粘连 }
+    if ($LASTEXITCODE -eq 0 -and (Test-Path $排除词表)) {
+        Write-Host "M27：CJK001 严格粘连模式对教程零误报（排除词生效）" -ForegroundColor Green
+    } else {
+        失败项 "M27 CJK001 严格模式" ("严格教程退出码 $LASTEXITCODE；排除词表存在=" + (Test-Path $排除词表)) $严格教程输出
+    }
+    # 严格模式能抓默认漏报的「关键字 + 全新标识符」（rest 从未作为标识符出现）。
+    [System.IO.File]::WriteAllText($严格源, "公有 类 测试 {`n}`n返回结果九;`n", (New-Object System.Text.UTF8Encoding($false)))
+    $严格新词输出 = 捕获输出 { & java "-Dfile.encoding=UTF-8" (Join-Path $root "工具\cjc\Cjc.java") 检查 $严格源 --严格粘连 }
+    if ($LASTEXITCODE -ne 0 -and $严格新词输出 -match 'CJK001') {
+        Write-Host "M27：CJK001 严格模式命中默认漏报的全新标识符" -ForegroundColor Green
+    } else {
+        失败项 "M27 CJK001 严格模式" ("应命中 CJK001，实际退出码 $LASTEXITCODE") $严格新词输出
+    }
+
     # 8.2) 原生 M5：01–35 解释器对拍、MIR 快照可重复
     $m4解释对拍输出 = 捕获输出 { & "$root\cjc.ps1" 原生 对拍 "$root\教程" }
     $m4解释对拍码 = $LASTEXITCODE
@@ -2165,11 +2184,11 @@ if (Test-Path $发布脚本) {
         "原生\虚拟机\vm主.c", "原生\虚拟机\构建虚拟机.ps1",
         "原生\前端\src", "原生\中间表示\src", "原生\后端C\src", "原生\后端LLVM\src", "原生\后端字节码\src",
         "原生\工具\词表桥接.ps1", "工具\cjc\方法糖.txt", "工具\cjc\诊断中文表.txt", "工具\cjc\词表.psm1",
-        "构建\原生\前端\classes", "示例\hello.java"
+        "工具\cjc\粘连排除词.txt", "构建\原生\前端\classes", "示例\hello.java"
     )
     $缺复制 = @($必需复制 | Where-Object { $发布文本 -notmatch [regex]::Escape($_) })
     if ($缺复制.Count -eq 0) {
-        Write-Host "M27：发布脚本含默认跨平台轨全部运行必需文件（26 项）" -ForegroundColor Green
+        Write-Host "M27：发布脚本含默认跨平台轨全部运行必需文件（27 项）" -ForegroundColor Green
     } else {
         失败项 "M27 发布完整性" ("发布脚本缺少复制项：" + ($缺复制 -join "、"))
     }

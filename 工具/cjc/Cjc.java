@@ -119,6 +119,14 @@ public class Cjc {
     // 开启后恢复旧行为，仍按 CJK002 阻断。
     static boolean strictPunctuation = false;
 
+    // M27 T06：`--严格粘连` 开关。默认沿用原有启发式（rest 必须是已知标识符/关键字，零回退）；
+    // 开启后改用确定性判定：标识符以中文关键字开头且 rest 非空即报 CJK001，
+    // 但字面命中 粘连排除词.txt 的正常标识符（字符串/类型/类别等）跳过。
+    static boolean strictSticky = false;
+
+    // 严格粘连模式的排除词（与关键字表同目录的 粘连排除词.txt）。
+    static final Set<String> STICKY_EXCLUSIONS = new HashSet<>();
+
     // 反译用：英文 → 中文 的反向表，以及英文关键字集合（由关键字表加载时构建）
     static final LinkedHashMap<String, String> CHINESE_BY_ENGLISH = new LinkedHashMap<>();
     static final Set<String> ENGLISH_KEYWORDS = new HashSet<>();
@@ -177,6 +185,8 @@ public class Cjc {
                 opt.includeCompile = true;
             } else if (arg.equals("--严格标点")) {
                 strictPunctuation = true;
+            } else if (arg.equals("--严格粘连")) {
+                strictSticky = true;
             } else {
                 opt.inputs.add(arg);
             }
@@ -518,6 +528,7 @@ public class Cjc {
         System.out.println("选项：--允许推断 启用「令」/「常量」类型推断糖（默认关闭）。");
         System.out.println("      --含编译   检查通过后再跑一遍 javac，暴露类型错误（默认关闭）。");
         System.out.println("      --严格标点 句号「。」、顿号「、」不再自动纠正，按 CJK002 阻断。");
+        System.out.println("      --严格粘连 CJK001 改用确定性判定（关键字前缀即报，排除词表除外）；默认启发式零回退。");
         System.out.println("规则：中文关键字后必须跟空格或标点，否则会与后面的名称粘连成一个标识符。");
         System.out.println("      全角标点会自动规范化为半角；句号「。」、顿号「、」自动纠正并提示 CJK106；");
         System.out.println("      弯引号、书名号等无法映射的标点仍报 CJK002。");
@@ -789,6 +800,23 @@ public class Cjc {
             failTable("关键字表", tablePath, problems);
         }
         buildKeywordIndexes();
+        loadStickyExclusions(tablePath);
+    }
+
+    /** M27 T06：加载严格粘连模式的排除词表（与关键字表同目录，缺文件则视为空表）。 */
+    static void loadStickyExclusions(Path tablePath) throws IOException {
+        STICKY_EXCLUSIONS.clear();
+        Path 排除词路径 = tablePath.resolveSibling("粘连排除词.txt");
+        if (!Files.exists(排除词路径)) {
+            return;
+        }
+        for (String 行 : Files.readAllLines(排除词路径, java.nio.charset.StandardCharsets.UTF_8)) {
+            String 词 = 行.strip();
+            if (词.isEmpty() || 词.startsWith("#")) {
+                continue;
+            }
+            STICKY_EXCLUSIONS.add(词);
+        }
     }
 
     /** 解析一行关键字表：支持「中文=英文」与「英文=[中文1，中文2]」两种写法。 */
@@ -1773,11 +1801,19 @@ public class Cjc {
                     continue;
                 }
                 String rest = t.text.substring(keyword.length());
-                // 判定：剩余部分是一个已知符号（标识符），或者是一个多字关键字。
-                // 这样能抓住「新建列表」「类用户」「返回结果」「返回真」这类真实错误，
-                // 又不会因为「当前值」「无效」「字符串」这类正常命名而误报。
-                boolean hit = identifierNames.contains(rest)
-                        || (keyword.length() >= 2 && KEYWORDS.containsKey(rest));
+                boolean hit;
+                if (strictSticky) {
+                    // M27 T06 严格模式：确定性判定——标识符以中文关键字开头且 rest 非空即命中，
+                    // 除非整词在排除词表中（字符串/类型/类别等正常标识符）。
+                    // 能抓住默认启发式漏掉的「关键字 + 全新标识符」情形。
+                    hit = !STICKY_EXCLUSIONS.contains(t.text);
+                } else {
+                    // 默认启发式（零回退）：rest 必须是已知标识符或多字关键字。
+                    // 这样能抓住「新建列表」「类用户」「返回结果」「返回真」这类真实错误，
+                    // 又不会因为「当前值」「无效」「字符串」这类正常命名而误报。
+                    hit = identifierNames.contains(rest)
+                            || (keyword.length() >= 2 && KEYWORDS.containsKey(rest));
+                }
                 if (!hit) {
                     continue;
                 }

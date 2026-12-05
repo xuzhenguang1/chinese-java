@@ -156,7 +156,7 @@ New-Item -ItemType Directory -Force (Join-Path $暂存 "工具\cjc") | Out-Null
 Copy-Item "$root\工具\cjc\Cjc.java", "$root\工具\cjc\关键字表.txt", "$root\工具\cjc\近义词典.txt", "$root\工具\cjc\词林.txt", "$root\工具\cjc\词典源.json", "$root\工具\cjc\词典源.py", "$root\工具\cjc\同步词表.ps1", "$root\工具\cjc\词典更新.ps1", "$root\工具\cjc\提交前检查.ps1" `
     (Join-Path $暂存 "工具\cjc") -Force
 # 原生前端词表桥接读取这 3 份词表（此前只随 Cjc 路线分发，缺则「原生 编译字节码」失败）。
-Copy-Item "$root\工具\cjc\方法糖.txt", "$root\工具\cjc\诊断中文表.txt", "$root\工具\cjc\词表.psm1" `
+Copy-Item "$root\工具\cjc\方法糖.txt", "$root\工具\cjc\诊断中文表.txt", "$root\工具\cjc\词表.psm1", "$root\工具\cjc\粘连排除词.txt" `
     (Join-Path $暂存 "工具\cjc") -Force
 
 复制 (Join-Path $root "工具\版本.json") (Join-Path $暂存 "工具")
