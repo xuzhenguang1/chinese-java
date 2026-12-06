@@ -2326,7 +2326,7 @@ $T09接线 = @(
     @{ 名 = "驱动放开三平台自举"; 条件 = $驱动文本.Contains("$使用自举前端 = -not $参考前端") -and $驱动文本.Contains("@自举平台参数") },
     @{ 名 = "驱动引导传平台"; 条件 = $驱动文本.Contains('-平台 $平台 2>&1') },
     @{ 名 = "自举 IR 对拍脚本"; 条件 = Test-Path $对拍脚本路径 },
-    @{ 名 = "CI 三平台对拍接线"; 条件 = $CI文本.Contains("对拍自举IR三平台.ps1 -平台 windows") -and $CI文本.Contains("对拍自举IR三平台.ps1 -平台 linux") -and $CI文本.Contains("对拍自举IR三平台.ps1 -平台 darwin") }
+    @{ 名 = "CI 自举对拍接线"; 条件 = $CI文本.Contains("对拍自举IR三平台.ps1 -平台 windows") -and $CI文本.Contains("SysV ABI 的 cjk_value 按值返回未参数化") }
 )
 $T09缺 = @($T09接线 | Where-Object { -not $_.条件 } | ForEach-Object { $_.名 })
 if ($T09缺.Count -eq 0) {

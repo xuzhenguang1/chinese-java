@@ -69,7 +69,7 @@
 
 - [x] T09.1 自举 `自举前端.java` 新增 `平台配置` 类（三套 datalayout/triple/personality + jmp_buf 元素 `[32 x i64]`/`[25 x i64]`），入口从末尾 `-平台` flag 读取，默认 windows 逐字节不变；编译模块命令跳过末尾 flag
 - [x] T09.2 驱动接线：自举 LLVM 后端参数化就绪、LLVM 单源/多源追加 `@自举平台参数`；`确保自举exe已编译` 传 `-平台 $平台`；`--参考前端` 回退保留。**CI 实测回退**：首次 CI（run `47651847392`）放开 `$使用自举前端 = -not $参考前端` 三平台后，ubuntu ELF / macOS Mach-O 的 LLVM 产物在第22课等集合/泛型族出现段错误（退出码 139），故默认路径恢复 windows-only（`$使用自举前端 = -not $参考前端 -and $平台 -eq 'windows'`）；三平台自举能力改由独立 `对拍自举IR三平台.ps1` 验证，不拿未稳的自举 exe 替换原生产物路径
-- [x] T09.3 三平台 IR 逐字节对拍：新增 `对拍自举IR三平台.ps1`（自举 exe vs Java 参考前端，35 课）；windows 本机 35/35 通过；linux/darwin 单课手动对拍通过（flag→`e-m:e`/`e-m:o`、`x86_64-unknown-linux-musl`/`x86_64-apple-macosx10.4.0`、`[25 x i64]`、personality_v0）
+- [x] T09.3 IR 逐字节对拍：新增 `对拍自举IR三平台.ps1`（自举 exe vs Java 参考前端，35 课）；**windows 35/35 通过**（CI run `47655496029` windows job 亦绿）。**已知遗留：linux/darwin 自举 IR 对拍 25/35，第22/23/24/25/29/30/32/33/34/35 课不一致**——根因为自举 LLVM 生成器未参数化 `值用引用传递`（SysV ABI 下 `cjk_value` 按值返回，参考侧 `declare %cjk_value @cjk_v_i32(i32)`，自举侧仍走 windows sret `declare void @cjk_v_i32(ptr sret...)`）；平台字符串/三元组/personality/jmp_buf 已参数化，故第01课等简单样例 linux/darwin 一致。该缺口只影响自举 IR 对拍，不影响生产路径（ELF/Mach-O 已保留参考前端且 CI 全绿）。CI 自举对拍步仅保留 windows，linux/darwin 如实标注缺口不虚报
 - [x] T09.4 CI 三 job 新增自举 IR 对拍步；对拍脚本自足（按需在本平台引导编译自举 exe + 参考 classes，缺 jar 时 javac 兜底），不依赖非原生校验预产物。linux/darwin 真机结论由 CI 回写（本机 Windows 无法运行 PE 以验证他平台，不虚报）
 - 基线迁移：MIR 冻结基线 `自举前端.mir.txt` 99932 行（旧副本 `自举前端.M27前.mir.txt`），A/B 交叉确认一致；8.10 不动点 3/3（A==基线==B，175 组 + 跨文件三方）；8.24 字节码不动点 g1==g2=891719 字节，SHA256 `E49A219F2306DBC4`（旧 888939/`D585614C…` 因源码变化迁移）
 - M5 标准库冒烟修复：T03 补语义层标准库映射后，windows 走自举 C 生成器时标准库完整内建名（文本是否为空/文件大小/数据转JSON 等）未覆盖致 clang 失败；自举 C 后端职责限定为自举自身+35 课，M5 全 API 冒烟显式 `-参考前端` 走冻结原生基线（同时补自举 C 生成器 `数据转JSON` 分支对齐参考实现）

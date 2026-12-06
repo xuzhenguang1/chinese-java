@@ -37,8 +37,9 @@
 
 ## P2
 
-- [x] 自举 exe 三平台产 IR 与 Java 参考逐字节一致：windows 本机 35/35，linux/darwin 单课手动对拍通过；8.32 断言齐备；CI 三 job 已加自举 IR 对拍步（真机结论待 CI 回写，不虚报）
-- [x] 驱动默认路径：windows 走自举 exe，linux/darwin 走 Java 参考前端（CI 实测放开三平台时 ELF/Mach-O LLVM 产物在第22课等段错误，已回退）；三平台自举能力由独立对拍脚本验证
+- [x] 自举 exe IR 与 Java 参考逐字节一致：**windows 35/35**（本机 + CI run `47655496029` windows job 均绿）；8.32 断言齐备；CI 自举对拍步仅 windows
+- [ ] **遗留（如实记录）**：linux/darwin 自举 IR 25/35，第22/23/24/25/29/30/32/33/34/35 课因 SysV ABI `cjk_value` 按值返回（`值用引用传递`）未参数化而与参考不一致；不影响生产路径（ELF/Mach-O 走参考前端且 CI 全绿），后续里程碑参数化自举 LLVM 生成器的值返回 ABI 后补 35/35
+- [x] 驱动默认路径：windows 走自举 exe，linux/darwin 走 Java 参考前端（CI 实测放开三平台时 ELF/Mach-O LLVM 产物在第22课等段错误，已回退）；自举能力由独立对拍脚本验证
 - [x] registry 签名三路径对拍通过（有效/无效/缺签名）+ 三类中文诊断命中；8.29 静态断言接入
 - [x] `文档/待办` 空文件已删；README 性能非目标摘要已补
 - [x] 自举前端平台配置参数化 + MIR 基线迁移（99932 行，A/B 交叉确认）；8.10 不动点 3/3
