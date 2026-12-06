@@ -230,7 +230,12 @@ s.close()
 '@
     $sj = Join-Path $工作 "m27sockjvm.java"; $sv = Join-Path $工作 "m27sock.java"
     写文件 $sj $sockJVM; 写文件 $sv $sockVM
-    $服务 = Start-Process -FilePath $pythonCmd -ArgumentList @($回显脚本) -PassThru -WindowStyle Hidden
+    # -WindowStyle 仅 Windows PowerShell 支持；Unix（Linux/macOS）CI 上须省略，否则抛参数不支持错误。
+    if ($env:OS -eq "Windows_NT") {
+        $服务 = Start-Process -FilePath $pythonCmd -ArgumentList @($回显脚本) -PassThru -WindowStyle Hidden
+    } else {
+        $服务 = Start-Process -FilePath $pythonCmd -ArgumentList @($回显脚本) -PassThru
+    }
     try {
         Start-Sleep -Milliseconds 700
         对拍 "socket" $sj $sv "m27sock"

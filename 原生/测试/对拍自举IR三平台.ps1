@@ -48,9 +48,17 @@ if (-not $需重建) {
 }
 if ($需重建) {
     Write-Output "对拍自举IR：用参考前端在本平台（$平台）引导编译自举 exe"
-    & $cjc 原生 编译 $自举源 -o $自举exe -参考前端 -无缓存 -平台 $平台 *> $null
-    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $自举exe)) {
-        Write-Output "对拍自举IR：本平台自举 exe 编译失败"
+    # 不吞输出：CI 失败时保留诊断。windows 默认平台不传 -平台（与驱动引导同口径），linux/darwin 传对应平台。
+    $引导日志 = Join-Path $工作 "引导编译日志.txt"
+    if ($平台 -eq "windows") {
+        & $cjc 原生 编译 $自举源 -o $自举exe -参考前端 -无缓存 *> $引导日志
+    } else {
+        & $cjc 原生 编译 $自举源 -o $自举exe -参考前端 -无缓存 -平台 $平台 *> $引导日志
+    }
+    # pwsh 7 下被调 .ps1 的 exit 不一定传播到 $LASTEXITCODE，改以产物存在为成功判据（编译失败不会产出 exe）。
+    if (-not (Test-Path $自举exe)) {
+        Write-Output "对拍自举IR：本平台自举 exe 编译失败（exit $LASTEXITCODE）"
+        Get-Content $引导日志 -Tail 12 -ErrorAction SilentlyContinue | ForEach-Object { Write-Output ("  " + $_) }
         exit 1
     }
 }
