@@ -179,7 +179,13 @@ if ($pythonCmd) {
 '@
     $hj = Join-Path $工作 "m27httpjvm.java"; $hv = Join-Path $工作 "m27http.java"
     写文件 $hj $httpJVM; 写文件 $hv $httpVM
-    $服务 = Start-Process -FilePath $pythonCmd -ArgumentList @('-m','http.server','18921','--bind','127.0.0.1','--directory',$工作) -PassThru -WindowStyle Hidden
+    # -WindowStyle 仅 Windows PowerShell 支持；Unix（Linux/macOS）CI 上须省略。
+    $Http参数 = @('-m','http.server','18921','--bind','127.0.0.1','--directory',$工作)
+    if ($env:OS -eq "Windows_NT") {
+        $服务 = Start-Process -FilePath $pythonCmd -ArgumentList $Http参数 -PassThru -WindowStyle Hidden
+    } else {
+        $服务 = Start-Process -FilePath $pythonCmd -ArgumentList $Http参数 -PassThru
+    }
     try {
         Start-Sleep -Milliseconds 800
         对拍 "HTTP" $hj $hv "m27http"
