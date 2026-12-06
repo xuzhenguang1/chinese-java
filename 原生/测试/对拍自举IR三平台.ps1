@@ -1,0 +1,121 @@
+﻿# M27 T09：自举 LLVM 后端三平台 IR 对拍。
+#
+# 断言：对 35 课，自举前端（构建\自举\自举前端.exe，末尾 -平台 flag）与
+#       Java 参考前端（CJC_PLATFORM 环境变量）生成的 LLVM IR 逐字节一致。
+# 平台：
+#   - windows：本机可跑（自举 exe 为 PE）。
+#   - linux/darwin：需在对应平台 runner 上先编译出本平台自举 exe，再由 CI 执行；
+#     本机 Windows 若传 -平台 linux/darwin 且 exe 非本平台，给出中文提示后跳过，不虚报全绿。
+# 用法：.\原生\测试\对拍自举IR三平台.ps1 -平台 windows|linux|darwin [-根目录 <目录>]
+param(
+    [ValidateSet("windows", "linux", "darwin")]
+    [string]$平台 = "windows",
+    [string]$根目录 = (Resolve-Path "$PSScriptRoot\..\..").Path
+)
+
+$ErrorActionPreference = "Stop"
+if ($env:OS -eq "Windows_NT") { chcp 65001 | Out-Null }
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
+$类目录 = Join-Path $根目录 "构建\原生\前端\classes"
+$主类 = "中文.原生.前端.前端主程序"
+$自举exe = Join-Path $根目录 "构建\自举\自举前端.exe"
+$工作 = Join-Path $根目录 "构建\对拍自举IR\$平台"
+$教程 = Join-Path $根目录 "教程"
+New-Item -ItemType Directory -Force $工作 | Out-Null
+
+$script:通过 = 0
+$script:失败 = @()
+function 记录失败([string]$消息) { $script:失败 += $消息 }
+
+# 0) 前置：自举 exe 与参考 classes 必须存在。
+foreach ($必需 in @($自举exe, $类目录)) {
+    if (-not (Test-Path $必需)) {
+        Write-Output "对拍自举IR：缺少 $必需"
+        exit 1
+    }
+}
+
+# 0.1) 平台可执行性探测：windows 宿主只跑 windows；linux/darwin 需对应平台宿主。
+$宿主 = if ($env:OS -eq "Windows_NT") { "windows" } elseif ($IsLinux) { "linux" } elseif ($IsMacOS) { "darwin" } else { "unknown" }
+if ($宿主 -ne $平台) {
+    Write-Output "对拍自举IR：本平台为 $宿主，请求 $平台 需对应平台 runner；已跳过（真机结论由 CI 回写，不虚报）。"
+    exit 0
+}
+
+# 0.2) 确保自举 exe 是本平台、且不旧于源码。linux/darwin runner 上可能只有他平台产物或旧产物，
+# 用驱动的 -参考前端 引导在本平台重编（与 确保自举exe已编译 同口径），避免拿 PE 在 Linux 上跑。
+$自举源 = Join-Path $根目录 "原生\自举\自举前端.java"
+$cjc = Join-Path $根目录 "cjc.ps1"
+$需重建 = -not (Test-Path $自举exe)
+if (-not $需重建) {
+    $需重建 = (Get-Item $自举源).LastWriteTime -gt (Get-Item $自举exe).LastWriteTime
+}
+if ($需重建) {
+    Write-Output "对拍自举IR：用参考前端在本平台（$平台）引导编译自举 exe"
+    & $cjc 原生 编译 $自举源 -o $自举exe -参考前端 -无缓存 -平台 $平台 *> $null
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $自举exe)) {
+        Write-Output "对拍自举IR：本平台自举 exe 编译失败"
+        exit 1
+    }
+}
+
+# 1) 35 课逐字节对拍。
+$课程 = @(Get-ChildItem $教程 -Filter "第*课*.java" -File |
+    Where-Object { $_.Name -match '^第(0[1-9]|[12][0-9]|3[0-5])课' } | Sort-Object Name)
+$自举参数 = if ($平台 -eq "windows") { @() } else { @('-平台', $平台) }
+$原平台环境变量 = [Environment]::GetEnvironmentVariable('CJC_PLATFORM')
+if ($平台 -eq "windows") {
+    [Environment]::SetEnvironmentVariable('CJC_PLATFORM', $null)
+} else {
+    [Environment]::SetEnvironmentVariable('CJC_PLATFORM', $平台)
+}
+try {
+    foreach ($课 in $课程) {
+        $基名 = [System.IO.Path]::GetFileNameWithoutExtension($课.Name)
+        $自举IR = Join-Path $工作 "$基名.自举.ir"
+        $参考IR = Join-Path $工作 "$基名.参考.ir"
+
+        # 传相对根目录的源路径：自举生成器 source_filename 直接用入参，参考前端会相对化，
+        # 两者只有都收到相对路径才逐字节一致（与驱动单源编译同口径）。
+        # 统一用正斜杠：自举生成器保留入参分隔符，参考前端会规范化为 '/'，两侧须一致。
+        $相对源 = $课.FullName.Substring($根目录.Length).TrimStart('\', '/').Replace('\', '/')
+        Push-Location $根目录
+        try {
+            $自举输出 = & $自举exe 编译ir $根目录 $相对源 $自举IR @自举参数 2>&1
+        } finally {
+            Pop-Location
+        }
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $自举IR)) {
+            记录失败 ("$基名：自举生成 IR 失败（exit $LASTEXITCODE）：" + ($自举输出 -join " "))
+            continue
+        }
+        Push-Location $根目录
+        try {
+            $参考输出 = & java "-Dstdout.encoding=UTF-8" "-Dstderr.encoding=UTF-8" -cp $类目录 $主类 编译LLVM $根目录 $相对源 $参考IR 2>&1
+        } finally {
+            Pop-Location
+        }
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $参考IR)) {
+            记录失败 ("$基名：参考生成 IR 失败（exit $LASTEXITCODE）：" + ($参考输出 -join " "))
+            continue
+        }
+        $甲 = [System.IO.File]::ReadAllText($自举IR, [System.Text.Encoding]::UTF8) -replace "`r`n", "`n"
+        $乙 = [System.IO.File]::ReadAllText($参考IR, [System.Text.Encoding]::UTF8) -replace "`r`n", "`n"
+        if ($甲 -ceq $乙) {
+            $script:通过++
+        } else {
+            记录失败 ("$基名：自举 IR 与参考 IR 不一致")
+        }
+    }
+} finally {
+    [Environment]::SetEnvironmentVariable('CJC_PLATFORM', $原平台环境变量)
+}
+
+Write-Output ("对拍自举IR[{0}]：通过 {1} / 共 {2} 课" -f $平台, $script:通过, $课程.Count)
+if ($script:失败.Count -gt 0) {
+    $script:失败 | Select-Object -First 10 | ForEach-Object { Write-Output ("  失败：" + $_) }
+    exit 1
+}
+Write-Output "对拍自举IR：通过"
+exit 0

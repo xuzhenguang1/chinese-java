@@ -68,6 +68,14 @@ jobs:
           & .\原生\测试\对拍网络并发.ps1 -根目录 $env:GITHUB_WORKSPACE
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # M27 T09：自举 LLVM 后端三平台 IR 对拍（自举 exe vs Java 参考前端，35 课逐字节）。
+      - name: 自举 IR 对拍（Windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & .\原生\测试\对拍自举IR三平台.ps1 -平台 windows -根目录 $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       # ---------------- Ubuntu 专有：ELF 全量对拍 ----------------
       - name: 安装 ELF 工具链（clang / qemu / python3）
         if: runner.os == 'Linux'
@@ -108,6 +116,14 @@ jobs:
         shell: pwsh
         run: ./工具/CI/校验VM跨平台.ps1
 
+      # M27 T09：自举 LLVM 后端 Linux IR 对拍（脚本先在本平台引导编译自举 exe）。
+      - name: 自举 IR 对拍（Linux）
+        if: runner.os == 'Linux'
+        shell: pwsh
+        run: |
+          & ./原生/测试/对拍自举IR三平台.ps1 -平台 linux -根目录 $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
   # M21 ADR-024 G7：Mach-O 真机对拍在 macOS runner 执行（本机 Windows 无 SDK）。
   # 骨架 + CI 待跑口径：本机只做静态断言，真机 35 课 C/LLVM 对拍在此 job 实跑。
   macho:
@@ -143,3 +159,10 @@ jobs:
         if: ${{ always() }}
         shell: pwsh
         run: ./工具/CI/校验VM跨平台.ps1
+
+      # M27 T09：自举 LLVM 后端 darwin IR 对拍（脚本先在本平台引导编译自举 exe）。
+      - name: 自举 IR 对拍（macOS）
+        shell: pwsh
+        run: |
+          & ./原生/测试/对拍自举IR三平台.ps1 -平台 darwin -根目录 $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

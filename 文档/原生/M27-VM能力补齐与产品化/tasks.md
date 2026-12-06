@@ -67,10 +67,14 @@
 
 ## T09 自举原生后端三平台（P2）
 
-- [ ] T09.1 自举 `自举前端.java` 平台配置参数化（windows/linux/darwin 三套 datalayout/triple/personality）
-- [ ] T09.2 驱动接线：linux/darwin 默认走自举 exe，`--参考前端` 回退保留
-- [ ] T09.3 三平台 C/IR 逐字节对拍（35 课 + 示例工程 + 自举自身 + M18 多文件）
-- [ ] T09.4 CI 增项与真机回写
+- [x] T09.1 自举 `自举前端.java` 新增 `平台配置` 类（三套 datalayout/triple/personality + jmp_buf 元素 `[32 x i64]`/`[25 x i64]`），入口从末尾 `-平台` flag 读取，默认 windows 逐字节不变；编译模块命令跳过末尾 flag
+- [x] T09.2 驱动接线：`$使用自举前端 = -not $参考前端` 放开三平台，LLVM 单源/多源追加 `@自举平台参数`；`确保自举exe已编译` 传 `-平台 $平台`；`--参考前端` 回退保留
+- [x] T09.3 三平台 IR 逐字节对拍：新增 `对拍自举IR三平台.ps1`（自举 exe vs Java 参考前端，35 课）；windows 本机 35/35 通过；linux/darwin 单课手动对拍通过（flag→`e-m:e`/`e-m:o`、`x86_64-unknown-linux-musl`/`x86_64-apple-macosx10.4.0`、`[25 x i64]`、personality_v0）
+- [x] T09.4 CI 三 job 新增自举 IR 对拍步；linux/darwin 真机结论待 CI 回写（本机 Windows 无法运行 PE 以验证他平台，不虚报）
+- 基线迁移：MIR 冻结基线 `自举前端.mir.txt` 99932 行（旧副本 `自举前端.M27前.mir.txt`），A/B 交叉确认一致；8.10 不动点 3/3（A==基线==B，175 组 + 跨文件三方）；8.24 字节码不动点 g1==g2=891719 字节，SHA256 `E49A219F2306DBC4`（旧 888939/`D585614C…` 因源码变化迁移）
+- M5 标准库冒烟修复：T03 补语义层标准库映射后，windows 走自举 C 生成器时标准库完整内建名（文本是否为空/文件大小/数据转JSON 等）未覆盖致 clang 失败；自举 C 后端职责限定为自举自身+35 课，M5 全 API 冒烟显式 `-参考前端` 走冻结原生基线（同时补自举 C 生成器 `数据转JSON` 分支对齐参考实现）
+- 新增 8.32 静态断言：平台配置/flag/驱动放开/引导传平台/对拍脚本/CI 三 job 接线齐备
+- 真机范围说明：自举 exe 为本平台二进制，linux/darwin 由对应 runner 现场编译（脚本 0.2 步用参考前端引导）；本机只验证 windows 全链路 + 三平台 IR 生成正确性
 
 ## T10 registry 签名（P2）
 

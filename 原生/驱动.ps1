@@ -49,9 +49,10 @@ $目标Darwin = $平台 -eq 'darwin'
 # Windows 保持逐字节既有行为。darwin 与 linux 都走 Unix 分支，但工具链不同。
 $目标Unix = $目标Linux -or $目标Darwin
 # M22 阶段4：windows 且未显式回退时默认走自举 exe。
-# 自举 LLVM 后端的平台配置硬编码 windows（personality / datalayout / triple），
-# 不支持 linux/darwin；跨平台保留 Java 参考前端，避免破坏 M14/M21 既有行为。
-$使用自举前端 = -not $参考前端 -and $平台 -eq 'windows'
+# M27 T09：自举 LLVM 后端已参数化三平台（personality / datalayout / triple / jmp_buf），
+# 自举前端从末尾 -平台 flag 读取目标平台，三平台默认均走自举 exe；--参考前端 保留回退。
+# 注：自举 exe 在本平台由 确保自举exe已编译 用参考前端引导编译，产物即本平台可执行文件。
+$使用自举前端 = -not $参考前端
 # M22 阶段5：治本完成后自举 C/LLVM 后端已覆盖自举前端自身全部内建形态
 # （>>> 右移、链式记录访问器、catch/instanceof 用户异常描述符、字符串比较/构建器长度/
 # 路径文件名/路径转文本/文件列举等），自编译 ERROR_COUNT=0 已验证。生产路径与编译器
@@ -267,7 +268,8 @@ function 确保自举exe已编译 {
         Write-Output "自举 exe：用 Java 参考前端引导编译（避免自举循环）"
     }
     # 直接调用驱动脚本（cjc.ps1 会剥掉首个「原生」，这里已在其下游，不能再带）。
-    $输出 = & $PSCommandPath 编译 $自举源 -o $自举exe路径 -参考前端 -无缓存 2>&1
+    # M27 T09：传递 -平台，确保 linux/darwin 上自举 exe 用对应平台的链接参数编译。
+    $输出 = & $PSCommandPath 编译 $自举源 -o $自举exe路径 -参考前端 -无缓存 -平台 $平台 2>&1
     if ($LASTEXITCODE -ne 0 -or -not (Test-Path $自举exe路径)) {
         $输出 | ForEach-Object { [Console]::Error.WriteLine($_) }
         [Console]::Error.WriteLine("自举 exe 编译失败。")
@@ -1082,7 +1084,9 @@ switch ($子命令) {
             确保前端已编译
         }
         # M14：参考前端 LLVM 生成器从 CJC_PLATFORM 读取目标平台配置；生成后恢复原值。
-        # 自举后端平台配置硬编码 windows，仅在 windows 默认路径启用，故不读该变量。
+        # M27 T09：自举后端改从末尾 -平台 flag 读取；windows 默认不传（逐字节保留既有行为），
+        # linux/darwin 追加 -平台 <名>，与参考前端 CJC_PLATFORM 口径对齐。
+        $自举平台参数 = if ($目标Linux) { @('-平台', 'linux') } elseif ($目标Darwin) { @('-平台', 'darwin') } else { @() }
         $原平台环境变量 = [Environment]::GetEnvironmentVariable('CJC_PLATFORM')
         if ($目标Linux) {
             [Environment]::SetEnvironmentVariable('CJC_PLATFORM', 'linux')
@@ -1096,7 +1100,7 @@ switch ($子命令) {
             if ($是多源) {
                 $前端参数 = @('编译模块LLVM', $根目录, $IR文件, $源文件) + @($源文件们[1..($源文件们.Count - 1)])
                 if ($使用自举前端) {
-                    & $自举exe路径 @前端参数
+                    & $自举exe路径 @前端参数 @自举平台参数
                 } else {
                     运行前端 $前端参数
                 }
@@ -1105,7 +1109,7 @@ switch ($子命令) {
                 $相对源 = 取根相对源 $源文件
                 Push-Location $根目录
                 try {
-                    & $自举exe路径 编译ir $根目录 $相对源 $IR文件
+                    & $自举exe路径 编译ir $根目录 $相对源 $IR文件 @自举平台参数
                 } finally {
                     Pop-Location
                 }

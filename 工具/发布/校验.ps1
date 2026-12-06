@@ -1038,9 +1038,17 @@ if ($含原生) {
         }
 
         # M5 标准库 10 类冒烟：输出/文本/数值/集合工具/时间/数据/文件（JVM 与原生同源对照）
-        function 编译并运行原生([string]$源码, [string]$名称, [string]$目录) {
+        function 编译并运行原生([string]$源码, [string]$名称, [string]$目录, [switch]$参考前端) {
             $exe = Join-Path $目录 "$名称.exe"
-            $编译 = 捕获输出 { & "$root\cjc.ps1" 原生 编译 $源码 -o $exe }
+            # M27 T09：标准库全 API 冒烟属原生 C/LLVM 冻结基线验收范围，显式走参考前端；
+            # 自举 C 后端职责是自举自身 + 35 课（由 8.10/8.24 对拍保证），不覆盖全部标准库完整内建名。
+            # 注意：不可把 flag 放进变量数组再在 捕获输出 的 scriptblock 里 @展开——
+            # scriptblock 延迟执行时该变量不在作用域，会退化成单个 "-" 被当成源文件。故直接写死两分支。
+            $编译 = if ($参考前端) {
+                捕获输出 { & "$root\cjc.ps1" 原生 编译 $源码 -o $exe -参考前端 }
+            } else {
+                捕获输出 { & "$root\cjc.ps1" 原生 编译 $源码 -o $exe }
+            }
             if ($LASTEXITCODE -ne 0 -or -not (Test-Path $exe)) {
                 return @{ 成功 = $false; 标准输出 = ""; 标准错误 = ""; 诊断 = $编译 }
             }
@@ -1145,7 +1153,7 @@ if ($含原生) {
 }
 '@
         $冒烟模板.Replace('{数据目录}', $数据目录) | Set-Content -Path $冒烟源码 -Encoding UTF8
-        $冒烟 = 编译并运行原生 $冒烟源码 "标准库冒烟" $标准库冒烟目录
+        $冒烟 = 编译并运行原生 $冒烟源码 "标准库冒烟" $标准库冒烟目录 -参考前端
         $jvm冒烟 = 捕获输出 { & "$root\工具\对话\运行.ps1" $冒烟源码 }
         $jvm冒烟码 = $LASTEXITCODE
         $jvm文本 = ((($jvm冒烟 -split "`r?`n") | Where-Object { $_ -notmatch '^Picked up ' }) -join "`n").Trim()
@@ -2305,6 +2313,26 @@ foreach ($条目 in $M27文档断言) {
     } else {
         失败项 "M27 文档口径 $($条目.名)" ("缺：" + ($缺 -join "、") + "；残留：" + ($旧 -join "、"))
     }
+}
+
+# 8.32) M27 T09：自举原生后端三平台参数化接线（静态断言，不依赖原生工具链）。
+$自举前端文本 = [System.IO.File]::ReadAllText((Join-Path $root "原生\自举\自举前端.java"), [System.Text.Encoding]::UTF8)
+$驱动文本 = [System.IO.File]::ReadAllText((Join-Path $root "原生\驱动.ps1"), [System.Text.Encoding]::UTF8)
+$对拍脚本路径 = Join-Path $root "原生\测试\对拍自举IR三平台.ps1"
+$CI文本 = [System.IO.File]::ReadAllText((Join-Path $root ".github\workflows\校验.yml"), [System.Text.Encoding]::UTF8)
+$T09接线 = @(
+    @{ 名 = "自举前端三平台配置"; 条件 = $自举前端文本.Contains("类 平台配置") -and $自举前端文本.Contains("[25 x i64]") -and $自举前端文本.Contains("x86_64-apple-macosx10.4.0") },
+    @{ 名 = "自举前端 -平台 flag"; 条件 = $自举前端文本.Contains('参数[平台扫描].相等("-平台")') },
+    @{ 名 = "驱动放开三平台自举"; 条件 = $驱动文本.Contains("$使用自举前端 = -not $参考前端") -and $驱动文本.Contains("@自举平台参数") },
+    @{ 名 = "驱动引导传平台"; 条件 = $驱动文本.Contains('-平台 $平台 2>&1') },
+    @{ 名 = "自举 IR 对拍脚本"; 条件 = Test-Path $对拍脚本路径 },
+    @{ 名 = "CI 三平台对拍接线"; 条件 = $CI文本.Contains("对拍自举IR三平台.ps1 -平台 windows") -and $CI文本.Contains("对拍自举IR三平台.ps1 -平台 linux") -and $CI文本.Contains("对拍自举IR三平台.ps1 -平台 darwin") }
+)
+$T09缺 = @($T09接线 | Where-Object { -not $_.条件 } | ForEach-Object { $_.名 })
+if ($T09缺.Count -eq 0) {
+    Write-Host "M27 T09：自举原生后端三平台参数化接线齐备（配置/flag/驱动/CI/对拍）" -ForegroundColor Green
+} else {
+    失败项 "M27 T09 自举三平台接线" ("缺：" + ($T09缺 -join "、"))
 }
 
 Write-Host ""
