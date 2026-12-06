@@ -44,6 +44,15 @@ if ($对拍输出 -match '汇总\|35\|35\|0') {
     Write-Host ($对拍输出 -split "`n" | Select-Object -Last 12)
 }
 
+# ④ M27：网络/并发聚合值对拍（HTTP + socket 本地服务 + 真并行聚合）。
+$网络并发输出 = & (Join-Path $根目录 "原生\测试\对拍网络并发.ps1") -根目录 $根目录 2>&1 | Out-String
+if ($网络并发输出 -match '网络并发对拍：通过') {
+    Write-Host "VM 跨平台对拍：网络/并发聚合值一致" -ForegroundColor Green
+} else {
+    $失败 += "网络/并发对拍未通过"
+    Write-Host ($网络并发输出 -split "`n" | Select-Object -Last 12)
+}
+
 if ($失败.Count -eq 0) {
     Write-Output "VM 跨平台 CI 校验：全部通过。"
     exit 0

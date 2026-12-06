@@ -36,6 +36,11 @@ foreach ($候选 in @(
     (Join-Path $env:USERPROFILE ".workbuddy\binaries\python\versions\3.13.12\python3.exe"),
     "C:\msys64\mingw64\bin\python3.exe"
 )) { if (Test-Path $候选) { $pythonCmd = $候选; break } }
+if (-not $pythonCmd) {
+    # Linux/macOS runner：PATH 上的 python3（Start-Process 用裸命令名即可）。
+    $路径python = Get-Command python3 -ErrorAction SilentlyContinue
+    if ($路径python) { $pythonCmd = $路径python.Source }
+}
 
 $失败 = @()
 
