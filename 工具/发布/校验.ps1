@@ -2255,6 +2255,39 @@ if ($VM缺.Count -eq 0 -and $解释器缺.Count -eq 0 -and $对拍缺.Count -eq 
     失败项 "M27 VM 网络并发" "接线断言未齐备" ($详情 -join "；")
 }
 
+# 8.28) M27 T07：VM 负例集（畸形/空指针/越界/未知内建中文诊断不崩溃）+ 模糊第二组种子。
+$vm负例脚本 = Join-Path $root "原生\测试\VM负例.ps1"
+$vm可执行 = @("cjc_vm.exe", "cjc_vm") | ForEach-Object { Join-Path $root (Join-Path "构建\字节码" $_) } |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not (Test-Path $vm负例脚本)) {
+    失败项 "M27 VM 负例" "缺少脚本：$vm负例脚本"
+} elseif (-not $vm可执行) {
+    # 非原生校验阶段（CI Windows job 在构建 VM 之前跑本脚本）：静态断言接线，实跑由 VM 对拍步承担。
+    $负例文本 = [System.IO.File]::ReadAllText($vm负例脚本, [System.Text.Encoding]::UTF8)
+    $必需 = @("畸形魔数", "文件过短", "空指针异常", "运行时异常", "尚未实现内建", "段错误")
+    $缺 = @($必需 | Where-Object { $负例文本 -notmatch [regex]::Escape($_) })
+    if ($缺.Count -eq 0) {
+        Write-Host "M27：VM 负例脚本接线齐备（未构建 VM，跳过实跑）" -ForegroundColor Yellow
+    } else {
+        失败项 "M27 VM 负例" "静态断言缺：" + ($缺 -join "、")
+    }
+} else {
+    $负例输出 = 捕获输出 { & $vm负例脚本 -根目录 $root }
+    $负例码 = $LASTEXITCODE
+    if ($负例码 -eq 0 -and $负例输出 -match 'VM 负例：通过') {
+        Write-Host "M27：VM 负例六类中文诊断不崩溃（畸形魔数/过短/截断/空指针/越界/未知内建）" -ForegroundColor Green
+    } else {
+        失败项 "M27 VM 负例" "负例未通过（exit $负例码）" $负例输出
+    }
+}
+$模糊输出2 = 捕获输出 { & (Join-Path $root "原生\测试\模糊.ps1") -根目录 $root -种子 20261206 -轮数 30 }
+$模糊码2 = $LASTEXITCODE
+if ($模糊码2 -eq 0 -and $模糊输出2 -match '模糊结果：通过 30 / 共 30') {
+    Write-Host "M27：模糊第二组种子 20261206 通过（30/30，崩溃 0 / 挂起 0）" -ForegroundColor Green
+} else {
+    失败项 "M27 模糊第二组种子" "未通过（exit $模糊码2）" $模糊输出2
+}
+
 Write-Host ""
 if ($失败.Count -eq 0) {
     Write-Host "全部校验通过。" -ForegroundColor Green
