@@ -141,7 +141,7 @@ public final class 语义分析器 {
 
     private static final java.util.Set<String> 标准库类名 = java.util.Set.of(
             "输出", "数值", "时间", "文件", "集合工具", "并发", "网络", "日志", "数据",
-            "本地日期", "本地日期时间", "逻辑", "响应", "线程池", "未来", "日志记录器");
+            "本地日期", "本地日期时间", "逻辑", "响应", "线程池", "未来", "日志记录器", "网络连接");
 
     private static String 规范内置名(String 名) {
         return switch (名) {
@@ -2560,6 +2560,19 @@ public final class 语义分析器 {
                     case "下载到":
                         return 实参.size() == 2 && 类型表.get(0).同型(类型.文本)
                                 ? 内建(类型.无, "网络下载到", null, 实参) : null;
+                    case "连接":
+                        return 实参.size() == 2 && 类型表.get(0).同型(类型.文本)
+                                && 类型表.get(1).是整数族()
+                                ? 内建(类型.类类型("网络连接"), "网络连接", null, 实参) : null;
+                    case "发送":
+                        return 实参.size() == 2 && 类型表.get(1).同型(类型.文本)
+                                ? 内建(类型.整数, "网络发送", null, 实参) : null;
+                    case "接收":
+                        return 实参.size() == 2 && 类型表.get(1).是整数族()
+                                ? 内建(类型.文本, "网络接收", null, 实参) : null;
+                    case "关闭":
+                        return 实参.size() == 1
+                                ? 内建(类型.无, "网络关闭", null, 实参) : null;
                     default:
                         return null;
                 }

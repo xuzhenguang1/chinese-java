@@ -2073,6 +2073,21 @@ public final class C生成器 {
             return "(cjk_http_download(" + 表达式(实参.get(0)) + ", " + 表达式(实参.get(1))
                     + ", " + 当前行 + "), (void)0)";
         }
+        if ("网络连接".equals(名)) {
+            return "cjk_socket_connect(" + 表达式(实参.get(0)) + ", "
+                    + 表达式(实参.get(1)) + ", " + 当前行 + ")";
+        }
+        if ("网络发送".equals(名)) {
+            return "cjk_socket_send(" + 表达式(实参.get(0)) + ", "
+                    + 表达式(实参.get(1)) + ", " + 当前行 + ")";
+        }
+        if ("网络接收".equals(名)) {
+            return "cjk_socket_recv(" + 表达式(实参.get(0)) + ", "
+                    + 表达式(实参.get(1)) + ", " + 当前行 + ")";
+        }
+        if ("网络关闭".equals(名)) {
+            return "(cjk_socket_close(" + 表达式(实参.get(0)) + "), (void)0)";
+        }
         if ("网络响应状态码".equals(名)) {
             return "cjk_http_response_status(" + 表达式(调用.接收者()) + ")";
         }

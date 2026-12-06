@@ -7,6 +7,9 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 
 /** M4 解释器：直接执行已定型、已脱糖的中间代码。 */
 public final class 解释器 {
@@ -146,6 +149,17 @@ public final class 解释器 {
         流值(List<Object> 项) {
             this.项 = 项;
         }
+    }
+
+    /* M27 T04：真并行运行时值。线程池/Future 是 JVM 真对象，任务在独立解释器实例上跑 λ。 */
+    private static final class 线程池值 {
+        final ExecutorService 池;
+        线程池值(ExecutorService 池) { this.池 = 池; }
+    }
+
+    private static final class 未来值 {
+        final Future<Object> 未来;
+        未来值(Future<Object> 未来) { this.未来 = 未来; }
     }
 
     private static final class 收集器值 {
@@ -1351,6 +1365,64 @@ public final class 解释器 {
                 }
                 return 容器.值;
             }
+            /* --- M27 T04：真并行（每任务独立解释器实例，程序只读共享） --- */
+            case "并发固定线程池" -> {
+                int 数 = 到整数(求值(x.实参().get(0)));
+                if (数 <= 0 || 数 > 64) throw new 解释器异常("线程池大小必须在 1..64 之间。");
+                return new 线程池值(Executors.newFixedThreadPool(数));
+            }
+            case "并发单线程池" -> {
+                return new 线程池值(Executors.newSingleThreadExecutor());
+            }
+            case "并发执行", "并发提交" -> {
+                线程池值 池 = 是线程池(求值(x.实参().get(0)));
+                Object 函 = 求值(x.实参().get(1));
+                boolean 提交 = x.名().equals("并发提交");
+                java.util.concurrent.Callable<Object> 任务 = () -> {
+                    解释器 子机 = new 解释器(程序, 输出);
+                    return 子机.调用函数(函, List.of());
+                };
+                if (提交) {
+                    return new 未来值(池.池.submit(任务));
+                }
+                池.池.execute(() -> {
+                    try {
+                        任务.call();
+                    } catch (Exception 异常) {
+                        throw new RuntimeException(异常);
+                    }
+                });
+                return null;
+            }
+            case "并发取结果" -> {
+                未来值 未来 = 是未来(求值(x.实参().get(0)));
+                try {
+                    return 未来.未来.get();
+                } catch (InterruptedException 异常) {
+                    Thread.currentThread().interrupt();
+                    throw new 解释器异常("等待任务结果时被中断。");
+                } catch (java.util.concurrent.ExecutionException 异常) {
+                    throw new 解释器异常("任务执行失败：" + 异常.getCause());
+                }
+            }
+            case "并发关闭" -> {
+                线程池值 池 = 是线程池(求值(x.实参().get(0)));
+                池.池.shutdown();
+                return null;
+            }
+            case "并发休眠" -> {
+                long 毫秒 = 到长整数(求值(x.实参().get(0)));
+                try {
+                    Thread.sleep(毫秒);
+                } catch (InterruptedException 异常) {
+                    Thread.currentThread().interrupt();
+                    throw new 解释器异常("休眠被中断。");
+                }
+                return null;
+            }
+            case "并发当前线程名" -> {
+                return Thread.currentThread().getName();
+            }
             case "可选值存在时" -> {
                 可选值容器 容器 = 是可选值(求值(x.接收者()));
                 if (!容器.存在) {
@@ -1664,6 +1736,21 @@ public final class 解释器 {
             return 流;
         }
         throw new 解释器异常("期望流，实际为「" + 值转文本静态(值) + "」。");
+    }
+
+    /* M27 T04：并发运行时值的类型收窄。 */
+    private static 线程池值 是线程池(Object 值) {
+        if (值 instanceof 线程池值 池) {
+            return 池;
+        }
+        throw new 解释器异常("期望线程池，实际为「" + 值转文本静态(值) + "」。");
+    }
+
+    private static 未来值 是未来(Object 值) {
+        if (值 instanceof 未来值 未来) {
+            return 未来;
+        }
+        throw new 解释器异常("期望未来，实际为「" + 值转文本静态(值) + "」。");
     }
 
     private static 比较器值 是比较器(Object 值) {

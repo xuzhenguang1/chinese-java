@@ -34,9 +34,12 @@ typedef struct cjk_frame {
     int32_t 行;
 } cjk_frame;
 
-static cjk_frame 帧表[CJK_帧上限];
-static int 帧深 = 0;
-static int 帧已截断 = 0;   /* 深度曾达上限、有帧被丢弃 */
+/* M27 真并行：影子栈改为线程局部，避免工作线程 push/pop 污染主线程的中文异常栈。
+ * CJK_THREAD_LOCAL 在 cjk_platform.h 中统一定义为 __thread（两端 clang 均支持）。
+ * 单线程行为逐字节不变；每线程独立帧表，mark/rewind 也只作用于本线程。 */
+static CJK_THREAD_LOCAL cjk_frame 帧表[CJK_帧上限];
+static CJK_THREAD_LOCAL int 帧深 = 0;
+static CJK_THREAD_LOCAL int 帧已截断 = 0;   /* 深度曾达上限、有帧被丢弃 */
 
 void cjk_frame_push(const char *名, int32_t 行) {
     if (帧深 < CJK_帧上限) {

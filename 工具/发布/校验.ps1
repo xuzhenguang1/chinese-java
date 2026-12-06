@@ -2229,6 +2229,32 @@ if (Test-Path $adr030路径) {
     失败项 "M27 registry 签名" "ADR-030 不存在：$adr030路径"
 }
 
+# 8.30) M27 T04：VM 真并行与网络内建接线（静态断言；聚合值实跑由 对拍网络并发.ps1 承担）。
+$vm执行源码 = [System.IO.File]::ReadAllText((Join-Path $root "原生\虚拟机\vm执行.c"), [System.Text.Encoding]::UTF8)
+$解释器源码 = [System.IO.File]::ReadAllText((Join-Path $root "原生\中间表示\src\中文\原生\中间\解释器.java"), [System.Text.Encoding]::UTF8)
+$网络并发对拍源码 = [System.IO.File]::ReadAllText((Join-Path $root "原生\测试\对拍网络并发.ps1"), [System.Text.Encoding]::UTF8)
+$VM必需 = @('VM_V_SOCKET', 'VM_V_POOL', 'VM_V_FUTURE', '网络取文本', '网络连接', '并发固定线程池',
+    '并发提交', '并发取结果', 'vm_池工作线程', 'vm_池关闭全部', 'cjk_gc_enter_thread')
+$解释器必需 = @('class 线程池值', 'class 未来值', '并发固定线程池', '并发提交',
+    '并发取结果', 'new 解释器(程序, 输出)')
+$对拍必需 = @('并发聚合', 'HTTP', 'socket', 'script:失败', '聚合值一致')
+$VM缺 = @($VM必需 | Where-Object { $vm执行源码 -notmatch [regex]::Escape($_) })
+$解释器缺 = @($解释器必需 | Where-Object { $解释器源码 -notmatch [regex]::Escape($_) })
+$对拍缺 = @($对拍必需 | Where-Object { $网络并发对拍源码 -notmatch [regex]::Escape($_) })
+$影子栈源码 = [System.IO.File]::ReadAllText((Join-Path $root "原生\运行时\cjkrt.c"), [System.Text.Encoding]::UTF8)
+if ($影子栈源码 -notmatch 'CJK_THREAD_LOCAL cjk_frame') {
+    $VM缺 += '影子栈线程局部(CJK_THREAD_LOCAL cjk_frame)'
+}
+if ($VM缺.Count -eq 0 -and $解释器缺.Count -eq 0 -and $对拍缺.Count -eq 0) {
+    Write-Host "M27：VM 网络/真并行接线齐备（socket+pool+future + TLS 影子栈 + 聚合值对拍）" -ForegroundColor Green
+} else {
+    $详情 = @()
+    if ($VM缺.Count -gt 0) { $详情 += "VM 缺：" + ($VM缺 -join "、") }
+    if ($解释器缺.Count -gt 0) { $详情 += "解释器缺：" + ($解释器缺 -join "、") }
+    if ($对拍缺.Count -gt 0) { $详情 += "对拍缺：" + ($对拍缺 -join "、") }
+    失败项 "M27 VM 网络并发" "接线断言未齐备" ($详情 -join "；")
+}
+
 Write-Host ""
 if ($失败.Count -eq 0) {
     Write-Host "全部校验通过。" -ForegroundColor Green

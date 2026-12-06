@@ -3337,6 +3337,22 @@ public final class LLVM生成器 {
                     表达式(实参.get(1)), 行值());
             return 空值();
         }
+        if ("网络连接".equals(名)) {
+            return 定型(调用, 调("cjk_socket_connect", "ptr",
+                    表达式(实参.get(0)), 表达式(实参.get(1)), 行值()));
+        }
+        if ("网络发送".equals(名)) {
+            return 定型(调用, 调("cjk_socket_send", "i32",
+                    表达式(实参.get(0)), 表达式(实参.get(1)), 行值()));
+        }
+        if ("网络接收".equals(名)) {
+            return 定型(调用, 调("cjk_socket_recv", "ptr",
+                    表达式(实参.get(0)), 表达式(实参.get(1)), 行值()));
+        }
+        if ("网络关闭".equals(名)) {
+            调("cjk_socket_close", "void", 表达式(实参.get(0)));
+            return 空值();
+        }
         if ("网络响应状态码".equals(名)) {
             return 定型(调用, 调("cjk_http_response_status", "i32", 表达式(调用.接收者())));
         }

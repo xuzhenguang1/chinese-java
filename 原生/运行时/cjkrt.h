@@ -366,6 +366,7 @@ extern cjk_class CJK_CLS_本地日期时间;
 extern cjk_class CJK_CLS_响应;
 extern cjk_class CJK_CLS_线程池;
 extern cjk_class CJK_CLS_未来;
+extern cjk_class CJK_CLS_网络连接;   /* M27：网络.连接 返回的 socket 对象 */
 extern cjk_class CJK_CLS_日志记录器;
 
 /* 输出 */
@@ -404,6 +405,8 @@ cjk_value cjk_future_get(cjk_object *future, int32_t line);
 void cjk_pool_shutdown(cjk_object *pool);
 void cjk_sleep(int64_t millis);
 cjk_string *cjk_thread_name(void);
+/* M27 VM 真并行：工作线程登记自己的显示名（指针须在线程存活期内有效）。 */
+void cjk_thread_name_set(const char *名);
 
 /* 网络 */
 cjk_string *cjk_http_get_text(cjk_string *url, int32_t line);
@@ -412,6 +415,21 @@ cjk_object *cjk_http_get(cjk_string *url, int32_t line);
 int32_t cjk_http_response_status(cjk_object *resp);
 cjk_string *cjk_http_response_body(cjk_object *resp);
 void cjk_http_download(cjk_string *url, cjk_object *path, int32_t line);
+
+/* M27 档位3：原始 socket。句柄用 uintptr_t 承载，Windows 为 SOCKET，POSIX 为 int。
+   所有 socket 对象由 GC 分配，并登记在进程级活动表；VM 退出时统一关闭未关闭句柄。 */
+typedef struct cjk_socket {
+    cjk_class *cls;
+    uintptr_t 句柄;
+    int32_t 超时毫秒;
+    int32_t 已关闭;
+} cjk_socket;
+
+cjk_object *cjk_socket_connect(cjk_string *主机, int32_t 端口, int32_t line);
+int32_t cjk_socket_send(cjk_object *套, cjk_string *文本, int32_t line);
+cjk_string *cjk_socket_recv(cjk_object *套, int32_t 上限, int32_t line);
+void cjk_socket_close(cjk_object *套);
+void cjk_socket_close_all(void);
 
 /* 日志 */
 cjk_object *cjk_logger_get(cjk_string *name);

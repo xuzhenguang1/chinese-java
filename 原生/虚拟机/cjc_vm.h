@@ -23,7 +23,9 @@ enum {
     VM_V_BOOL = 5, VM_V_CHAR = 6, VM_V_STR = 7,
     VM_V_REF = 8,              /* 通用引用：cjk_* API 返回的未知容器/对象 */
     VM_V_ARRAY = 9, VM_V_OBJ = 10, VM_V_LIST = 11, VM_V_SET = 12,
-    VM_V_MAP = 13, VM_V_BUILDER = 14, VM_V_PATH = 15, VM_V_OPT = 16, VM_V_STREAM = 17
+    VM_V_MAP = 13, VM_V_BUILDER = 14, VM_V_PATH = 15, VM_V_OPT = 16, VM_V_STREAM = 17,
+    VM_V_SOCKET = 18,               /* M27：网络.连接 返回的 socket 句柄 */
+    VM_V_POOL = 19, VM_V_FUTURE = 20 /* M27：真并行线程池 / 未来对象 */
 };
 
 typedef struct vm_value {

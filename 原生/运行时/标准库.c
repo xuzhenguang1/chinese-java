@@ -17,6 +17,8 @@
 #if CJK_PLATFORM_WINDOWS
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <winhttp.h>
 #endif
 
@@ -569,11 +571,85 @@ static cjk_string *池转文本(cjk_object *self);
 static cjk_string *未来转文本(cjk_object *self);
 static cjk_string *日志转文本(cjk_object *self);
 static cjk_string *响应转文本(cjk_object *self);
+static cjk_string *网络连接转文本(cjk_object *self);
 
 cjk_class CJK_CLS_线程池 = {33, "线程池", &CJK_CLS_对象, 0, NULL, NULL, 0, 池转文本};
 cjk_class CJK_CLS_未来 = {34, "未来", &CJK_CLS_对象, 0, NULL, NULL, 0, 未来转文本};
 cjk_class CJK_CLS_日志记录器 = {35, "日志记录器", &CJK_CLS_对象, 0, NULL, NULL, 0, 日志转文本};
 cjk_class CJK_CLS_响应 = {32, "响应", &CJK_CLS_对象, 0, NULL, NULL, 0, 响应转文本};
+cjk_class CJK_CLS_网络连接 = {36, "网络连接", &CJK_CLS_对象, 0, NULL, NULL, 0, 网络连接转文本};
+
+static cjk_string *网络连接转文本(cjk_object *self) {
+    (void)self;
+    return cjk_str_from_utf8("网络连接");
+}
+
+/* M27 原始 socket：进程级活动表只用于退出兜底关闭，不参与 GC 标记。 */
+typedef struct cjk_活动套 {
+    cjk_socket *套;
+    struct cjk_活动套 *下一;
+} cjk_活动套;
+
+static cjk_活动套 *活动套表 = NULL;
+
+static void 登记套(cjk_socket *套) {
+    cjk_活动套 *项 = (cjk_活动套 *)malloc(sizeof(cjk_活动套));
+    if (项 == NULL) return;
+    项->套 = 套; 项->下一 = 活动套表; 活动套表 = 项;
+}
+
+static void 注销套(cjk_socket *套) {
+    cjk_活动套 **链 = &活动套表;
+    while (*链 != NULL) {
+        if ((*链)->套 == 套) {
+            cjk_活动套 *旧 = *链; *链 = 旧->下一; free(旧); return;
+        }
+        链 = &(*链)->下一;
+    }
+}
+
+static void 关闭套句柄(cjk_socket *套);
+
+void cjk_socket_close_all(void) {
+    cjk_lock_t *锁 = cjk_global_mutex();
+    cjk_lock_enter(锁);
+    cjk_活动套 *项 = 活动套表;
+    活动套表 = NULL;
+    cjk_lock_leave(锁);
+    while (项 != NULL) {
+        cjk_活动套 *下一 = 项->下一;
+        关闭套句柄(项->套);
+        free(项);
+        项 = 下一;
+    }
+}
+
+static cjk_socket *取套(cjk_object *套, int32_t line) {
+    if (套 == NULL || 套->cls != &CJK_CLS_网络连接) {
+        cjk_throw_message(&CJK_CLS_空指针异常, "网络连接为空或已关闭", line);
+        return NULL;
+    }
+    return (cjk_socket *)套;
+}
+
+static char *套转UTF8字节(cjk_string *文本) {
+    char *字节 = (char *)cjk_gc_alloc((size_t)((文本 ? 文本->len : 0) * 4 + 1));
+    size_t 长 = 0;
+    if (文本 == NULL) { 字节[0] = 0; return 字节; }
+    for (int32_t i = 0; i < 文本->len; i++) {
+        uint32_t 码 = (uint32_t)文本->data[i];
+        if (码 >= 0xD800 && 码 <= 0xDBFF && i + 1 < 文本->len
+                && 文本->data[i + 1] >= 0xDC00 && 文本->data[i + 1] <= 0xDFFF) {
+            码 = 0x10000 + ((码 - 0xD800) << 10) + ((uint32_t)文本->data[++i] - 0xDC00);
+        }
+        if (码 < 0x80) 字节[长++] = (char)码;
+        else if (码 < 0x800) { 字节[长++] = (char)(0xC0 | (码 >> 6)); 字节[长++] = (char)(0x80 | (码 & 0x3F)); }
+        else if (码 < 0x10000) { 字节[长++] = (char)(0xE0 | (码 >> 12)); 字节[长++] = (char)(0x80 | ((码 >> 6) & 0x3F)); 字节[长++] = (char)(0x80 | (码 & 0x3F)); }
+        else { 字节[长++] = (char)(0xF0 | (码 >> 18)); 字节[长++] = (char)(0x80 | ((码 >> 12) & 0x3F)); 字节[长++] = (char)(0x80 | ((码 >> 6) & 0x3F)); 字节[长++] = (char)(0x80 | (码 & 0x3F)); }
+    }
+    字节[长] = 0;
+    return 字节;
+}
 
 static cjk_string *池转文本(cjk_object *self) {
     线程池对象 *p = (线程池对象 *)self;
@@ -733,6 +809,10 @@ void cjk_sleep(int64_t millis) {
 
 cjk_string *cjk_thread_name(void) {
     return cjk_str_from_utf8(当前线程名);
+}
+
+void cjk_thread_name_set(const char *名) {
+    当前线程名 = 名;
 }
 
 /* ================= 网络 ================= */
@@ -920,6 +1000,105 @@ void cjk_http_download(cjk_string *url, cjk_object *path, int32_t line) {
     cjk_string *正文 = cjk_http_get_text(url, line);
     cjk_files_write_text_parents(path, 正文, line);
 }
+
+/* ---- M27 原始 socket（Windows：Winsock2） ---- */
+
+static int Winsock已初始化 = 0;
+
+static void 确保Winsock(void) {
+    if (Winsock已初始化) return;
+    WSADATA 数据;
+    (void)WSAStartup(MAKEWORD(2, 2), &数据);
+    Winsock已初始化 = 1;
+}
+
+static void 关闭套句柄(cjk_socket *套) {
+    if (套 == NULL || 套->已关闭) return;
+    closesocket((SOCKET)套->句柄);
+    套->已关闭 = 1;
+}
+
+cjk_object *cjk_socket_connect(cjk_string *主机, int32_t 端口, int32_t line) {
+    确保Winsock();
+    char 主机串[256];
+    if (主机 == NULL || 主机->len <= 0 || 主机->len >= (int32_t)sizeof(主机串)) {
+        cjk_throw_message(&CJK_CLS_非法参数异常, "主机名不能为空或过长", line);
+        return NULL;
+    }
+    for (int32_t i = 0; i < 主机->len; i++) {
+        主机串[i] = (主机->data[i] < 128) ? (char)主机->data[i] : '?';
+    }
+    主机串[主机->len] = 0;
+    char 端口串[16];
+    snprintf(端口串, sizeof(端口串), "%d", 端口);
+    struct addrinfo 提示, *结果 = NULL;
+    memset(&提示, 0, sizeof(提示));
+    提示.ai_family = AF_UNSPEC;
+    提示.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(主机串, 端口串, &提示, &结果) != 0 || 结果 == NULL) {
+        cjk_throw_message(&CJK_CLS_运行时异常, "网络异常：无法解析主机", line);
+        return NULL;
+    }
+    SOCKET 句柄 = socket(结果->ai_family, 结果->ai_socktype, 结果->ai_protocol);
+    if (句柄 == INVALID_SOCKET) {
+        freeaddrinfo(结果);
+        cjk_throw_message(&CJK_CLS_运行时异常, "网络异常：无法创建套接字", line);
+        return NULL;
+    }
+    DWORD 超时 = 5000;
+    setsockopt(句柄, SOL_SOCKET, SO_RCVTIMEO, (const char *)&超时, sizeof(超时));
+    setsockopt(句柄, SOL_SOCKET, SO_SNDTIMEO, (const char *)&超时, sizeof(超时));
+    if (connect(句柄, 结果->ai_addr, (int)结果->ai_addrlen) != 0) {
+        closesocket(句柄); freeaddrinfo(结果);
+        cjk_throw_message(&CJK_CLS_运行时异常, "网络异常：无法连接主机", line);
+        return NULL;
+    }
+    freeaddrinfo(结果);
+    cjk_socket *套 = (cjk_socket *)cjk_gc_alloc(sizeof(cjk_socket));
+    套->cls = &CJK_CLS_网络连接;
+    套->句柄 = (uintptr_t)句柄;
+    套->超时毫秒 = 5000;
+    套->已关闭 = 0;
+    登记套(套);
+    return (cjk_object *)套;
+}
+
+int32_t cjk_socket_send(cjk_object *套对象, cjk_string *文本, int32_t line) {
+    cjk_socket *套 = 取套(套对象, line);
+    if (套 == NULL) return 0;
+    char *字节 = 套转UTF8字节(文本);
+    int 结果 = send((SOCKET)套->句柄, 字节, (int)strlen(字节), 0);
+    if (结果 < 0) {
+        cjk_throw_message(&CJK_CLS_运行时异常, "网络异常：发送失败", line);
+        return 0;
+    }
+    return 结果;
+}
+
+cjk_string *cjk_socket_recv(cjk_object *套对象, int32_t 上限, int32_t line) {
+    cjk_socket *套 = 取套(套对象, line);
+    if (套 == NULL) return cjk_str_from_utf8("");
+    if (上限 <= 0) {
+        cjk_throw_message(&CJK_CLS_非法参数异常, "接收上限必须大于 0", line);
+        return cjk_str_from_utf8("");
+    }
+    char *缓冲 = (char *)cjk_gc_alloc((size_t)上限 + 1);
+    int 读 = recv((SOCKET)套->句柄, 缓冲, 上限, 0);
+    if (读 < 0) {
+        cjk_throw_message(&CJK_CLS_运行时异常, "网络异常：接收失败", line);
+        return cjk_str_from_utf8("");
+    }
+    缓冲[读] = 0;
+    return cjk_str_from_utf8(缓冲);
+}
+
+void cjk_socket_close(cjk_object *套对象) {
+    if (套对象 == NULL || 套对象->cls != &CJK_CLS_网络连接) return;
+    cjk_socket *套 = (cjk_socket *)套对象;
+    关闭套句柄(套);
+    注销套(套);
+}
+
 /* ---- /Windows ---- */
 
 #else /* !CJK_PLATFORM_WINDOWS */
@@ -1152,6 +1331,96 @@ void cjk_http_download(cjk_string *url, cjk_object *path, int32_t line) {
     cjk_string *正文 = cjk_http_get_text(url, line);
     cjk_files_write_text_parents(path, 正文, line);
 }
+
+/* ---- M27 原始 socket（Linux / macOS：BSD socket） ---- */
+
+static void 关闭套句柄(cjk_socket *套) {
+    if (套 == NULL || 套->已关闭) return;
+    close((int)套->句柄);
+    套->已关闭 = 1;
+}
+
+cjk_object *cjk_socket_connect(cjk_string *主机, int32_t 端口, int32_t line) {
+    char 主机串[256];
+    if (主机 == NULL || 主机->len <= 0 || 主机->len >= (int32_t)sizeof(主机串)) {
+        cjk_throw_message(&CJK_CLS_非法参数异常, "主机名不能为空或过长", line);
+        return NULL;
+    }
+    for (int32_t i = 0; i < 主机->len; i++) {
+        主机串[i] = (主机->data[i] < 128) ? (char)主机->data[i] : '?';
+    }
+    主机串[主机->len] = 0;
+    char 端口串[16];
+    snprintf(端口串, sizeof(端口串), "%d", 端口);
+    struct addrinfo 提示, *结果 = NULL;
+    memset(&提示, 0, sizeof(提示));
+    提示.ai_family = AF_UNSPEC;
+    提示.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(主机串, 端口串, &提示, &结果) != 0 || 结果 == NULL) {
+        cjk_throw_message(&CJK_CLS_运行时异常, "网络异常：无法解析主机", line);
+        return NULL;
+    }
+    int 句柄 = socket(结果->ai_family, 结果->ai_socktype, 结果->ai_protocol);
+    if (句柄 < 0) {
+        freeaddrinfo(结果);
+        cjk_throw_message(&CJK_CLS_运行时异常, "网络异常：无法创建套接字", line);
+        return NULL;
+    }
+    struct timeval 超时;
+    超时.tv_sec = 5; 超时.tv_usec = 0;
+    setsockopt(句柄, SOL_SOCKET, SO_RCVTIMEO, &超时, sizeof(超时));
+    setsockopt(句柄, SOL_SOCKET, SO_SNDTIMEO, &超时, sizeof(超时));
+    if (connect(句柄, 结果->ai_addr, 结果->ai_addrlen) != 0) {
+        close(句柄); freeaddrinfo(结果);
+        cjk_throw_message(&CJK_CLS_运行时异常, "网络异常：无法连接主机", line);
+        return NULL;
+    }
+    freeaddrinfo(结果);
+    cjk_socket *套 = (cjk_socket *)cjk_gc_alloc(sizeof(cjk_socket));
+    套->cls = &CJK_CLS_网络连接;
+    套->句柄 = (uintptr_t)句柄;
+    套->超时毫秒 = 5000;
+    套->已关闭 = 0;
+    登记套(套);
+    return (cjk_object *)套;
+}
+
+int32_t cjk_socket_send(cjk_object *套对象, cjk_string *文本, int32_t line) {
+    cjk_socket *套 = 取套(套对象, line);
+    if (套 == NULL) return 0;
+    char *字节 = 套转UTF8字节(文本);
+    ssize_t 结果 = send((int)套->句柄, 字节, strlen(字节), 0);
+    if (结果 < 0) {
+        cjk_throw_message(&CJK_CLS_运行时异常, "网络异常：发送失败", line);
+        return 0;
+    }
+    return (int32_t)结果;
+}
+
+cjk_string *cjk_socket_recv(cjk_object *套对象, int32_t 上限, int32_t line) {
+    cjk_socket *套 = 取套(套对象, line);
+    if (套 == NULL) return cjk_str_from_utf8("");
+    if (上限 <= 0) {
+        cjk_throw_message(&CJK_CLS_非法参数异常, "接收上限必须大于 0", line);
+        return cjk_str_from_utf8("");
+    }
+    char *缓冲 = (char *)cjk_gc_alloc((size_t)上限 + 1);
+    ssize_t 读 = recv((int)套->句柄, 缓冲, (size_t)上限, 0);
+    if (读 < 0) {
+        cjk_throw_message(&CJK_CLS_运行时异常, "网络异常：接收失败", line);
+        return cjk_str_from_utf8("");
+    }
+    缓冲[读] = 0;
+    return cjk_str_from_utf8(缓冲);
+}
+
+void cjk_socket_close(cjk_object *套对象) {
+    if (套对象 == NULL || 套对象->cls != &CJK_CLS_网络连接) return;
+    cjk_socket *套 = (cjk_socket *)套对象;
+    关闭套句柄(套);
+    注销套(套);
+}
+
 #endif /* CJK_PLATFORM_WINDOWS */
 
 /* ================= 日志 ================= */

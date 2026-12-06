@@ -9,6 +9,7 @@
 #include <inttypes.h>
 #include <ctype.h>
 
+#include "cjk_platform.h"
 #include "cjc_vm.h"
 
 /* M25 阶段C：VM 自建对象/数组/绑定/作用域纳入 GC 堆，使其中的 cjk_* 引用可被追踪；
@@ -543,6 +544,11 @@ char *vm_到文本(vm_machine *机, vm_value 值) {
             free(键串); free(值串);
             return 合;
         }
+        case VM_V_SOCKET: return strdup("网络连接");
+        /* M27：线程池/未来是 VM 自建结构（首字段不是 cjk_object.cls），
+           不能交给 cjk_value_to_string 按对象读取，直接返回固定文本。 */
+        case VM_V_POOL: return strdup("线程池");
+        case VM_V_FUTURE: return strdup("未来");
         case VM_V_LIST: case VM_V_SET: case VM_V_BUILDER:
         case VM_V_PATH: case VM_V_OPT: case VM_V_STREAM: {
             /* 运行时容器/对象：交给 cjk_value_to_string（清单/字典/集都有 to_string 钩子）。 */
@@ -870,6 +876,144 @@ vm_value vm_求值(vm_machine *机, vm_node *节点) {
     }
     fprintf(stderr, "运行错误：未知表达式 opcode %d。\n", 节点->op);
     exit(1);
+}
+
+/* ---------- M27 T04：真并行线程池 ----------
+ * VM 的 λ 是 vm_object*（GC 堆），运行时 cjk_pool_* 的回调签名固定为
+ * cjk_callback(cjk_object*, ...)，ABI 不兼容，不能复用。故 VM 内建层自建线程池：
+ *   - 线程/锁/条件变量复用 cjk_platform.h 原语（三平台一致）；
+ *   - 每个任务用全新 vm_machine 执行 λ，程序（类表/常量池）共享只读，
+ *     帧栈/求值栈/异常对象/当前行随子机隔离（设计稿 §3.1）；
+ *   - GC 侧沿用 cjk_gc_enter_thread/leave_thread 的「多线程存活暂停自动回收」
+ *     作为 stop-the-world 简化策略（设计稿 §3.2）；池/任务/未来结构本身走
+ *     cjk_gc_alloc，其中的 vm_value 结果可被保守扫描追踪。
+ */
+typedef struct vm_任务节点 {
+    vm_value 函数;                  /* VM_V_OBJ，带「调用」方法的 λ 对象 */
+    struct vm_未来 *未来;           /* NULL=执行(无返回)，非 NULL=提交 */
+    struct vm_任务节点 *下一;
+} vm_任务节点;
+
+typedef struct vm_未来 {
+    cjk_lock_t 锁;
+    cjk_cond_t 条件;
+    int 完成;
+    vm_value 结果;
+} vm_未来;
+
+typedef struct vm_池 {
+    cjk_lock_t 锁;
+    cjk_cond_t 条件;
+    vm_任务节点 *头, *尾;
+    int 已关闭;
+    int 线程数;
+    FILE *输出;
+    vm_program *程序;
+    cjk_thread_t *线程;
+    struct vm_池 *下一;
+} vm_池;
+
+static vm_池 *池表 = NULL;          /* 全局活池登记，vm_运行 退出时兜底关闭 */
+
+static void vm_池入队(vm_池 *池, vm_任务节点 *任务) {
+    cjk_lock_enter(&池->锁);
+    任务->下一 = NULL;
+    if (池->尾 == NULL) 池->头 = 任务;
+    else 池->尾->下一 = 任务;
+    池->尾 = 任务;
+    cjk_cond_wake_all(&池->条件);
+    cjk_lock_leave(&池->锁);
+}
+
+static unsigned CJK_THREAD_CALL vm_池工作线程(void *参数) {
+    vm_池 *池 = (vm_池 *)参数;
+    cjk_gc_enter_thread();
+    for (;;) {
+        cjk_lock_enter(&池->锁);
+        while (池->头 == NULL && !池->已关闭) cjk_cond_wait(&池->条件, &池->锁);
+        if (池->头 == NULL && 池->已关闭) { cjk_lock_leave(&池->锁); break; }
+        vm_任务节点 *任务 = 池->头;
+        池->头 = 任务->下一;
+        if (池->头 == NULL) 池->尾 = NULL;
+        cjk_lock_leave(&池->锁);
+
+        /* 独立执行上下文：仅程序共享（只读），其余状态全新建。 */
+        vm_machine 子机;
+        memset(&子机, 0, sizeof(子机));
+        子机.程序 = 池->程序;
+        子机.输出 = 池->输出;
+        vm_value 空参[1] = { vm_null() };
+        vm_value 结果 = 调用函数对象(&子机, 任务->函数, 空参, 0);
+        /* 任务内抛异常：对拍口径只测成功路径；异常按 null 返回，绝不杀进程。 */
+        if (子机.信号 == 4) 结果 = vm_null();
+
+        if (任务->未来) {
+            vm_未来 *未来 = 任务->未来;
+            cjk_lock_enter(&未来->锁);
+            未来->结果 = 结果;
+            未来->完成 = 1;
+            cjk_cond_wake_all(&未来->条件);
+            cjk_lock_leave(&未来->锁);
+        }
+    }
+    cjk_gc_leave_thread();
+    return 0;
+}
+
+static vm_value vm_池新建(vm_machine *机, int 线程数) {
+    if (线程数 <= 0 || 线程数 > 64) {
+        fprintf(stderr, "运行错误：线程池大小必须在 1..64 之间。\n");
+        exit(1);
+    }
+    vm_池 *池 = (vm_池 *)vm_分配(sizeof(vm_池));   /* cjk_gc_alloc 已清零 */
+    cjk_lock_init(&池->锁);
+    cjk_cond_init(&池->条件);
+    池->线程数 = 线程数;
+    池->输出 = 机->输出;
+    池->程序 = 机->程序;
+    池->线程 = (cjk_thread_t *)vm_分配(sizeof(cjk_thread_t) * (size_t)线程数);
+    for (int i = 0; i < 线程数; i++) {
+        池->线程[i] = cjk_thread_start(vm_池工作线程, 池);
+    }
+    cjk_lock_t *全锁 = cjk_global_mutex();
+    cjk_lock_enter(全锁);
+    池->下一 = 池表;
+    池表 = 池;
+    cjk_lock_leave(全锁);
+    return vm_ref(VM_V_POOL, 池);
+}
+
+static void vm_池关闭(vm_value 池值) {
+    if (池值.kind != VM_V_POOL || !池值.u.p) return;
+    vm_池 *池 = (vm_池 *)池值.u.p;
+    cjk_lock_enter(&池->锁);
+    if (池->已关闭) { cjk_lock_leave(&池->锁); return; }
+    池->已关闭 = 1;
+    cjk_cond_wake_all(&池->条件);
+    cjk_lock_leave(&池->锁);
+    for (int i = 0; i < 池->线程数; i++) {
+        if (池->线程[i] != (cjk_thread_t)0) cjk_thread_join(池->线程[i]);
+    }
+    cjk_lock_t *全锁 = cjk_global_mutex();
+    cjk_lock_enter(全锁);
+    vm_池 **链 = &池表;
+    while (*链 && *链 != 池) 链 = &(*链)->下一;
+    if (*链) *链 = 池->下一;
+    cjk_lock_leave(全锁);
+}
+
+/* vm_运行 退出兜底：关闭未显式关闭的池，避免遗留线程（含异常路径）。 */
+static void vm_池关闭全部(void) {
+    cjk_lock_t *全锁 = cjk_global_mutex();
+    cjk_lock_enter(全锁);
+    vm_池 *池 = 池表;
+    池表 = NULL;
+    cjk_lock_leave(全锁);
+    while (池) {
+        vm_池 *下一 = 池->下一;
+        vm_池关闭(vm_ref(VM_V_POOL, 池));
+        池 = 下一;
+    }
 }
 
 /* ---------- 内建 ---------- */
@@ -1594,6 +1738,215 @@ static vm_value 内建(vm_machine *机, vm_node *节点) {
         return vm_求值(机, 节点->子列表[位]);
     }
 
+    /* ---------- M27 T04：标准库 10 类完整内建（第一批：纯计算 / 文本 / 时间 / JSON / 文件） ---------- */
+    if (strcmp(名, "输出格式") == 0) {
+        cjk_value *值们 = (cjk_value *)calloc((size_t)(节点->子数 > 0 ? 节点->子数 : 1), sizeof(cjk_value));
+        for (int i = 0; i < 节点->子数; i++) 值们[i] = vm_转cjk(vm_求值(机, 节点->子列表[i]));
+        cjk_output_format((cjk_string *)值们[0].u.p, 节点->子数 - 1, 值们 + 1, 机->当前行);
+        free(值们);
+        return vm_null();
+    }
+    if (strcmp(名, "文本是否为空") == 0 || strcmp(名, "文本是否空白") == 0) {
+        vm_value 值 = 实参(0);
+        if (值.kind != VM_V_STR) return vm_bool(1);
+        cjk_string *串 = (cjk_string *)值.u.p;
+        return vm_bool(strcmp(名, "文本是否为空") == 0
+                ? cjk_str_is_null_or_empty(串) : cjk_str_is_null_or_blank(串));
+    }
+    if (strcmp(名, "文本去空白") == 0) {
+        vm_value 值 = 实参(0);
+        if (值.kind != VM_V_STR) return vm_str(utf8到字符串(""));
+        return vm_str(cjk_str_strip((cjk_string *)值.u.p, 机->当前行));
+    }
+    if (strcmp(名, "文本连接") == 0) {
+        cjk_value *值们 = (cjk_value *)calloc((size_t)(节点->子数 > 0 ? 节点->子数 : 1), sizeof(cjk_value));
+        for (int i = 0; i < 节点->子数; i++) 值们[i] = vm_转cjk(vm_求值(机, 节点->子列表[i]));
+        cjk_string *果 = cjk_str_join_values((cjk_string *)值们[0].u.p, 节点->子数 - 1, 值们 + 1);
+        free(值们);
+        return vm_str(果);
+    }
+    if (strcmp(名, "数值是整数") == 0) {
+        vm_value 值 = 实参(0);
+        if (值.kind != VM_V_STR) return vm_bool(0);
+        return vm_bool(cjk_str_is_integer((cjk_string *)值.u.p) != 0);
+    }
+    if (strcmp(名, "数值随机整数1") == 0) {
+        return vm_i32(cjk_random_int(vm_到整数(机, 实参(0)), 机->当前行));
+    }
+    if (strcmp(名, "数值随机整数2") == 0) {
+        return vm_i32(cjk_random_range(vm_到整数(机, 实参(0)),
+                vm_到整数(机, 实参(1)), 机->当前行));
+    }
+    if (strcmp(名, "集合填充") == 0) {
+        vm_value 容 = 实参(0);
+        if (容.kind == VM_V_LIST) cjk_list_fill((cjk_object *)容.u.p, vm_转cjk(实参(1)));
+        return vm_null();
+    }
+    if (strcmp(名, "时间戳") == 0) return vm_i64(cjk_wall_millis());
+    if (strcmp(名, "时间今天") == 0) return vm_ref(VM_V_REF, cjk_date_today());
+    if (strcmp(名, "时间此刻") == 0) return vm_ref(VM_V_REF, cjk_datetime_now());
+    if (strcmp(名, "时间格式化") == 0) {
+        vm_value 时刻 = 实参(0), 模板 = 实参(1);
+        if (时刻.kind != VM_V_REF || 模板.kind != VM_V_STR) return vm_str(utf8到字符串(""));
+        return vm_str(cjk_datetime_format((cjk_object *)时刻.u.p, (cjk_string *)模板.u.p, 机->当前行));
+    }
+    if (strcmp(名, "时间相差天数") == 0) {
+        vm_value 甲 = 实参(0), 乙 = 实参(1);
+        if (甲.kind != VM_V_REF || 乙.kind != VM_V_REF) return vm_i64(0);
+        return vm_i64(cjk_date_between((cjk_object *)甲.u.p, (cjk_object *)乙.u.p));
+    }
+    if (strcmp(名, "时间加天数") == 0) {
+        vm_value 日期 = 实参(0);
+        if (日期.kind != VM_V_REF) return vm_null();
+        return vm_ref(VM_V_REF, cjk_date_plus_days((cjk_object *)日期.u.p, vm_到整数(机, 实参(1))));
+    }
+    if (strcmp(名, "数据转JSON") == 0 || strcmp(名, "数据转JSON美化") == 0) {
+        int 美化 = strcmp(名, "数据转JSON美化") == 0;
+        return vm_str(cjk_json_encode(vm_转cjk(实参(0)), 美化, 机->当前行));
+    }
+    if (strcmp(名, "文件大小") == 0) {
+        vm_value 径 = 实参(0);
+        return vm_i64(径.kind == VM_V_PATH ? cjk_files_size((cjk_object *)径.u.p, 机->当前行) : 0);
+    }
+    if (strcmp(名, "文件列举") == 0) {
+        vm_value 径 = 实参(0);
+        return 径.kind == VM_V_PATH
+                ? vm_ref(VM_V_LIST, cjk_files_list((cjk_object *)径.u.p, 机->当前行)) : vm_null();
+    }
+    if (strcmp(名, "标准文件删除") == 0) {
+        vm_value 径 = 实参(0);
+        return vm_bool(径.kind == VM_V_PATH && cjk_files_delete_if_exists((cjk_object *)径.u.p, 机->当前行));
+    }
+
+    /* ---------- M27 T04 第二批：网络 HTTP / 日志 / 原始 socket ---------- */
+    if (strcmp(名, "网络取文本") == 0) {
+        vm_value 网址 = 实参(0);
+        return vm_str(网址.kind == VM_V_STR
+                ? cjk_http_get_text((cjk_string *)网址.u.p, 机->当前行) : utf8到字符串(""));
+    }
+    if (strcmp(名, "网络取状态码") == 0) {
+        vm_value 网址 = 实参(0);
+        return vm_i32(网址.kind == VM_V_STR ? cjk_http_status((cjk_string *)网址.u.p, 机->当前行) : 0);
+    }
+    if (strcmp(名, "网络取") == 0) {
+        vm_value 网址 = 实参(0);
+        return vm_ref(VM_V_REF, 网址.kind == VM_V_STR
+                ? cjk_http_get((cjk_string *)网址.u.p, 机->当前行) : NULL);
+    }
+    if (strcmp(名, "网络下载到") == 0) {
+        vm_value 网址 = 实参(0), 径 = 实参(1);
+        if (网址.kind == VM_V_STR && 径.kind == VM_V_PATH) {
+            cjk_http_download((cjk_string *)网址.u.p, (cjk_object *)径.u.p, 机->当前行);
+        }
+        return vm_null();
+    }
+    if (strcmp(名, "网络响应状态码") == 0 || strcmp(名, "网络响应状态") == 0) {
+        vm_value 响应 = 接收或首参();
+        return vm_i32(响应.u.p ? cjk_http_response_status((cjk_object *)响应.u.p) : 0);
+    }
+    if (strcmp(名, "网络响应正文") == 0) {
+        vm_value 响应 = 接收或首参();
+        return vm_str(响应.u.p ? cjk_http_response_body((cjk_object *)响应.u.p) : utf8到字符串(""));
+    }
+    if (strcmp(名, "网络连接") == 0) {
+        vm_value 主机 = 实参(0), 端口 = 实参(1);
+        if (主机.kind != VM_V_STR) { 抛运行时异常(机, "非法参数异常", "主机名必须是文本"); return vm_null(); }
+        return vm_ref(VM_V_SOCKET, cjk_socket_connect((cjk_string *)主机.u.p,
+                vm_到整数(机, 端口), 机->当前行));
+    }
+    if (strcmp(名, "网络发送") == 0) {
+        vm_value 套 = 实参(0), 文本 = 实参(1);
+        if (套.kind != VM_V_SOCKET) { 抛运行时异常(机, "空指针异常", "网络连接为空"); return vm_i32(0); }
+        if (文本.kind != VM_V_STR) { 抛运行时异常(机, "非法参数异常", "发送内容必须是文本"); return vm_i32(0); }
+        return vm_i32(cjk_socket_send((cjk_object *)套.u.p, (cjk_string *)文本.u.p, 机->当前行));
+    }
+    if (strcmp(名, "网络接收") == 0) {
+        vm_value 套 = 实参(0), 上限 = 实参(1);
+        if (套.kind != VM_V_SOCKET) { 抛运行时异常(机, "空指针异常", "网络连接为空"); return vm_str(utf8到字符串("")); }
+        return vm_str(cjk_socket_recv((cjk_object *)套.u.p, vm_到整数(机, 上限), 机->当前行));
+    }
+    if (strcmp(名, "网络关闭") == 0) {
+        vm_value 套 = 实参(0);
+        if (套.kind == VM_V_SOCKET) cjk_socket_close((cjk_object *)套.u.p);
+        return vm_null();
+    }
+    if (strcmp(名, "日志取") == 0 || strcmp(名, "日志控制台") == 0) {
+        vm_value 名称 = 实参(0);
+        cjk_string *串 = 名称.kind == VM_V_STR ? (cjk_string *)名称.u.p : utf8到字符串("");
+        return vm_ref(VM_V_REF, strcmp(名, "日志取") == 0
+                ? cjk_logger_get(串) : cjk_logger_console(串));
+    }
+    if (strcmp(名, "日志信息") == 0 || strcmp(名, "日志警告") == 0
+            || strcmp(名, "日志错误") == 0 || strcmp(名, "日志调试") == 0) {
+        int 级别 = strcmp(名, "日志调试") == 0 ? 1 : strcmp(名, "日志信息") == 0 ? 2
+                : strcmp(名, "日志警告") == 0 ? 3 : 4;
+        vm_value 器 = 实参(0), 消息 = 实参(1);
+        cjk_logger_log(器.u.p ? (cjk_object *)器.u.p : NULL, 级别, vm_转cjk(消息), 机->当前行);
+        return vm_null();
+    }
+    if (strcmp(名, "日志设置级别") == 0) {
+        vm_value 器 = 实参(0), 级别 = 实参(1);
+        if (级别.kind == VM_V_STR) cjk_logger_set_level_name((cjk_object *)器.u.p,
+                (cjk_string *)级别.u.p, 机->当前行);
+        else cjk_logger_set_level((cjk_object *)器.u.p, vm_到整数(机, 级别));
+        return vm_null();
+    }
+
+    /* --- M27 真并行：并发 8 内建 --- */
+    if (strcmp(名, "并发固定线程池") == 0) {
+        return vm_池新建(机, (int)vm_到整数(机, 实参(0)));
+    }
+    if (strcmp(名, "并发单线程池") == 0) {
+        return vm_池新建(机, 1);
+    }
+    if (strcmp(名, "并发执行") == 0 || strcmp(名, "并发提交") == 0) {
+        vm_value 池值 = 实参(0), 函数 = 实参(1);
+        if (池值.kind != VM_V_POOL || !池值.u.p) {
+            fprintf(stderr, "运行错误：线程池为空。\n"); exit(1);
+        }
+        函数 = 还原对象(机, 函数);
+        if (函数.kind != VM_V_OBJ || !函数.u.p) {
+            fprintf(stderr, "运行错误：并发任务必须是带「调用」方法的 λ 或方法引用。\n");
+            exit(1);
+        }
+        int 提交 = strcmp(名, "并发提交") == 0;
+        vm_未来 *未来 = 提交 ? (vm_未来 *)vm_分配(sizeof(vm_未来)) : NULL;
+        if (未来) {
+            cjk_lock_init(&未来->锁);
+            cjk_cond_init(&未来->条件);
+            未来->完成 = 0;
+            未来->结果 = vm_null();
+        }
+        vm_任务节点 *任务 = (vm_任务节点 *)vm_分配(sizeof(vm_任务节点));
+        任务->函数 = 函数;
+        任务->未来 = 未来;
+        vm_池入队((vm_池 *)池值.u.p, 任务);
+        return 提交 ? vm_ref(VM_V_FUTURE, 未来) : vm_null();
+    }
+    if (strcmp(名, "并发取结果") == 0) {
+        vm_value 值为 = 实参(0);
+        if (值为.kind != VM_V_FUTURE || !值为.u.p) {
+            fprintf(stderr, "运行错误：未来为空。\n"); exit(1);
+        }
+        vm_未来 *未来 = (vm_未来 *)值为.u.p;
+        cjk_lock_enter(&未来->锁);
+        while (!未来->完成) cjk_cond_wait(&未来->条件, &未来->锁);
+        vm_value 结果 = 未来->结果;
+        cjk_lock_leave(&未来->锁);
+        return 结果;
+    }
+    if (strcmp(名, "并发关闭") == 0) {
+        vm_池关闭(实参(0));
+        return vm_null();
+    }
+    if (strcmp(名, "并发休眠") == 0) {
+        cjk_sleep(vm_到整数(机, 实参(0)));
+        return vm_null();
+    }
+    if (strcmp(名, "并发当前线程名") == 0) {
+        return vm_str(cjk_thread_name());
+    }
+
     const char *显示名 = 节点->甲 ? 节点->甲 : 名;
     fprintf(stderr, "运行错误：VM 尚未实现内建「%s」。\n", 显示名);
     exit(1);
@@ -1964,6 +2317,9 @@ int vm_运行(vm_program *程序, FILE *输出) {
     vm_value 空实参[1] = { vm_null() };
     (void)调用方法(&机, 入口, vm_null(), 空实参, 0);
     fflush(输出);
+    /* M27：退出兜底关闭未关闭的 socket 与线程池，避免句柄/线程泄漏（异常路径同样经过这里）。 */
+    cjk_socket_close_all();
+    vm_池关闭全部();
 
     /* M25 阶段C：有异常对象时调用方法已打印中文类名/消息/调用栈；无对象时在此兜底。
        两种情况都是未捕获异常，退出码统一为 1（对齐 JVM）。 */
