@@ -47,5 +47,5 @@
 ## 收口
 
 - [x] 全量 `校验.ps1 -含原生` EXIT=0，8.0–8.32 全绿（耗时 26m35s，日志见 `构建/M27全量校验日志3.txt`）
-- [ ] 三平台 CI 三 job 全绿，headSha 与验证 HEAD 一致（推送后触发核对）
-- [ ] 提交推送，`git status -sb` = `## main...origin/main`
+- [x] 三平台 CI 三 job 全绿：CI run `47656634783`（windows-latest / ubuntu-latest / macOS Mach-O 均 success），headSha `43c87dc...` 与验证 HEAD 一致
+- [x] 提交推送，`git status -sb` = `## main...origin/main`（工作区干净）

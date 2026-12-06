@@ -90,7 +90,7 @@
 
 ## T12 收口
 
-- [ ] T12.1 全量 `校验.ps1 -含原生` EXIT=0，8.0–8.29 全绿
-- [ ] T12.2 三平台 CI 三 job 全绿，headSha 对齐
-- [ ] T12.3 对拍报告、路线图、CHANGELOG、工作日志回写
-- [ ] T12.4 提交推送，`git status -sb` = `## main...origin/main`
+- [x] T12.1 全量 `校验.ps1 -含原生` EXIT=0，8.0–8.32 全绿（26m35s，日志 `构建/M27全量校验日志3.txt`；最终文档收口后非原生校验亦 EXIT=0）
+- [x] T12.2 三平台 CI 三 job 全绿：run `47656634783`（windows/ubuntu/macOS 均 success），headSha `43c87dcff5740e7f79d66b231d9c53b5191a6896` 与验证 HEAD 对齐
+- [x] T12.3 tasks/checklist/路线图/CHANGELOG 回写最终证据与遗留缺口
+- [x] T12.4 提交推送，`git status -sb` = `## main...origin/main`（工作区干净）
