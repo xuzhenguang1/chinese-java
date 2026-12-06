@@ -2288,6 +2288,25 @@ if ($模糊码2 -eq 0 -and $模糊输出2 -match '模糊结果：通过 30 / 共
     失败项 "M27 模糊第二组种子" "未通过（exit $模糊码2）" $模糊输出2
 }
 
+# 8.31) M27 T08：文档口径同步——README/教程须声明 VM 已支持网络/并发（ADR-029），禁留 ADR-028 旧非目标措辞。
+$M27文档断言 = @(
+    @{ 名 = "README"; 文件 = "README.md"; 必 = @("ADR-029", "真并行线程池"); 禁 = @("当前不做 socket / 网络") },
+    @{ 名 = "教程"; 文件 = "教程\教程.md"; 必 = @("ADR-029", "真并行线程池"); 禁 = @("当前 `.cjc` 路径不做 socket") },
+    @{ 名 = "ADR-029"; 文件 = "文档\原生\ADR\ADR-029-VM标准库完整能力.md"; 必 = @("档位3", "真并行", "Superseded"); 禁 = @() }
+)
+foreach ($条目 in $M27文档断言) {
+    $路径 = Join-Path $root $条目.文件
+    if (-not (Test-Path $路径)) { 失败项 "M27 文档口径 $($条目.名)" "文件缺失"; continue }
+    $文本 = [System.IO.File]::ReadAllText($路径, [System.Text.Encoding]::UTF8)
+    $缺 = @($条目.必 | Where-Object { $文本 -notmatch [regex]::Escape($_) })
+    $旧 = @($条目.禁 | Where-Object { $文本 -match [regex]::Escape($_) })
+    if ($缺.Count -eq 0 -and $旧.Count -eq 0) {
+        Write-Host ("M27：文档口径 {0} 已同步网络/并发能力" -f $条目.名) -ForegroundColor Green
+    } else {
+        失败项 "M27 文档口径 $($条目.名)" ("缺：" + ($缺 -join "、") + "；残留：" + ($旧 -join "、"))
+    }
+}
+
 Write-Host ""
 if ($失败.Count -eq 0) {
     Write-Host "全部校验通过。" -ForegroundColor Green
