@@ -29,7 +29,17 @@ New-Item -ItemType Directory -Force $工作 | Out-Null
 
 $标准库Jar = (Get-ChildItem (Join-Path $根目录 "标准库\target") -Filter 'cjc-stdlib-*.jar' |
     Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
-if (-not $标准库Jar) { Write-Output "网络并发对拍：未找到标准库 jar。"; exit 2 }
+if (-not $标准库Jar) {
+    # M27 T09 CI：三平台 runner 未预装 mvn，标准库 jar 可能不存在。
+    # 用 JDK javac 直接编译标准库源码到临时类目录作 classpath（不依赖 Maven），保证 CI 自足。
+    $标准库类 = Join-Path $工作 "标准库类"
+    New-Item -ItemType Directory -Force $标准库类 | Out-Null
+    $标准库源 = @(Get-ChildItem (Join-Path $根目录 "标准库\src\main\java") -Filter '*.java' -Recurse -File |
+        ForEach-Object { $_.FullName })
+    & javac -encoding UTF-8 -d $标准库类 @标准库源 *> $null
+    if ($LASTEXITCODE -ne 0) { Write-Output "网络并发对拍：标准库 javac 兜底编译失败。"; exit 2 }
+    $标准库Jar = $标准库类
+}
 
 $pythonCmd = $null
 foreach ($候选 in @(

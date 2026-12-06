@@ -28,13 +28,8 @@ $script:通过 = 0
 $script:失败 = @()
 function 记录失败([string]$消息) { $script:失败 += $消息 }
 
-# 0) 前置：自举 exe 与参考 classes 必须存在。
-foreach ($必需 in @($自举exe, $类目录)) {
-    if (-not (Test-Path $必需)) {
-        Write-Output "对拍自举IR：缺少 $必需"
-        exit 1
-    }
-}
+# 0) 前置检查在 0.2 步之后：参考 classes 与自举 exe 均由 0.2 的参考前端引导编译产出，
+# CI 非原生校验阶段不会预生成它们，故不能在此处提前退出。
 
 # 0.1) 平台可执行性探测：windows 宿主只跑 windows；linux/darwin 需对应平台宿主。
 $宿主 = if ($env:OS -eq "Windows_NT") { "windows" } elseif ($IsLinux) { "linux" } elseif ($IsMacOS) { "darwin" } else { "unknown" }
@@ -58,6 +53,17 @@ if ($需重建) {
         Write-Output "对拍自举IR：本平台自举 exe 编译失败"
         exit 1
     }
+}
+# 参考 classes 由引导编译连带产出；若仍缺失（如 exe 预存但 classes 被清理），显式编译一次。
+if (-not (Test-Path $类目录)) {
+    # 用一个临时单源编译触发参考前端 classes 生成（编译动作含 确保前端已编译）。
+    $临时源 = Join-Path $工作 "预热.java"
+    [System.IO.File]::WriteAllText($临时源, "公开 类 预热 { }", (New-Object System.Text.UTF8Encoding($false)))
+    & $cjc 原生 编译 $临时源 -o (Join-Path $工作 "预热.exe") -参考前端 -平台 $平台 *> $null
+}
+if (-not (Test-Path $类目录)) {
+    Write-Output "对拍自举IR：参考前端 classes 缺失（$类目录）"
+    exit 1
 }
 
 # 1) 35 课逐字节对拍。

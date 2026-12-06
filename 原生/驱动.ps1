@@ -50,9 +50,11 @@ $目标Darwin = $平台 -eq 'darwin'
 $目标Unix = $目标Linux -or $目标Darwin
 # M22 阶段4：windows 且未显式回退时默认走自举 exe。
 # M27 T09：自举 LLVM 后端已参数化三平台（personality / datalayout / triple / jmp_buf），
-# 自举前端从末尾 -平台 flag 读取目标平台，三平台默认均走自举 exe；--参考前端 保留回退。
-# 注：自举 exe 在本平台由 确保自举exe已编译 用参考前端引导编译，产物即本平台可执行文件。
-$使用自举前端 = -not $参考前端
+# 三平台自举能力由 对拍自举IR三平台.ps1 独立验证（自举 exe vs Java 参考逐字节一致）。
+# 原生 ELF/Mach-O 产物路径仍走 Java 参考前端：CI 三平台实测自举 exe 现场编译产物在部分课
+# （第22课等集合/泛型族）出现段错误（退出码 139），故默认路径不放开 linux/darwin，
+# --参考前端 回退保留；自举 exe 仅 windows 生产路径默认启用。
+$使用自举前端 = -not $参考前端 -and $平台 -eq 'windows'
 # M22 阶段5：治本完成后自举 C/LLVM 后端已覆盖自举前端自身全部内建形态
 # （>>> 右移、链式记录访问器、catch/instanceof 用户异常描述符、字符串比较/构建器长度/
 # 路径文件名/路径转文本/文件列举等），自编译 ERROR_COUNT=0 已验证。生产路径与编译器
