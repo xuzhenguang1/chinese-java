@@ -1,14 +1,14 @@
 # M28 任务清单
 
 > 定位：清偿 M27/M24 明文遗留，不扩展新能力面。详细计划见 [详细计划.md](详细计划.md)。
-> 状态：**已签核，执行中**（2026-12-07）。签核选择：D1=B 全清偿（T01–T08）；D2=谨慎（只恢复对拍 35/35，生产路径维持 windows-only，切回自举顺延 M29）；D3=纳入 VM tag；D4=先调研，优先 cache 预编译，不达标保留优雅跳过。
+> 状态：**已完成并收口**（2026-12-07）。签核选择：D1=B 全清偿（T01–T08）；D2=谨慎（只恢复对拍 35/35，生产路径维持 windows-only，切回自举顺延 M29）；D3=纳入 VM tag；D4=先调研，优先 cache 预编译，不达标保留优雅跳过。收口 HEAD `1c39006`，全量校验 EXIT=0（8.0–8.33 全绿）、三平台 CI run `47826063657` 三 job 全绿。
 
 ## T01 ADR 先行（P0）
 
-- [ ] T01.1 写 ADR-031（自举 LLVM 值返回 ABI 参数化：SysV 按值返回 vs Win64 sret 的判定口径与逐字节对拍标准），Accepted
-- [ ] T01.2 写 ADR-032（解释器轨三方对拍口径：JVM/解释器/C VM 在标准库与网络/并发用例上的聚合值语义），Accepted
-- [ ] T01.3 ADR-006 补 VM 显式 tag 注记（tag 仅用于类型还原，不与 GC header 冲突）
-- [ ] T01.4 校验 8.0 ADR 计数 30 → 32 并实跑（静态断言，不需原生工具链）
+- [x] T01.1 写 ADR-031（自举 LLVM 值返回 ABI 参数化：SysV 按值返回 vs Win64 sret 的判定口径与逐字节对拍标准），Accepted
+- [x] T01.2 写 ADR-032（解释器轨三方对拍口径：JVM/解释器/C VM 在标准库与网络/并发用例上的聚合值语义），Accepted
+- [x] T01.3 ADR-006 补 VM 显式 tag 注记（tag 仅用于类型还原，不与 GC header 冲突）
+- [x] T01.4 校验 8.0 ADR 计数 30 → 32 并实跑（静态断言，不需原生工具链）；非原生全量校验 EXIT=0
 
 ## T02 SysV ABI 参数化核心（P0）
 
@@ -21,7 +21,7 @@
 
 - [x] T03.1 CI 恢复 linux/darwin 自举 IR 对拍步（三 job）；8.32 断言同步加 SysV ABI 检查与三平台接线（D2=谨慎：驱动生产路径仍 windows-only，未放开）
 - [x] T03.2 D2 评估：本机 windows 用 `-平台 linux/darwin` 完成 IR 文本层面 35/35，但**生产 ELF/Mach-O 真机未在本机跑**；按签核维持 windows-only，切回自举顺延 M29（需 CI 真机全绿前置）
-- [ ] T03.3 CI 真机结论回写（待 T08 三平台 CI 实跑后回填，G7 不虚报）
+- [x] T03.3 CI 真机结论回写：三平台 CI run `47826063657` 三 job 全绿（headSha `1c39006` 对齐）。本机 Windows 只验证 IR 文本层面 105/105，生产 ELF/Mach-O 真机产物仍走 Java 参考前端（不虚报自举他平台产物）
 - [x] T04.1 MIR 基线迁移：冻结 `自举前端.M28前.mir.txt`，A/B 双实现交叉确认一致（3240293 字符，变化 +4197）后写入新 `自举前端.mir.txt`（100080 行，SHA256 `47f3167e…`）
 - [x] T04.2 8.10 不动点 3/3（A==基线==B，100079 行）；8.24 字节码不动点 g1==g2=893112 字节，SHA256 `8EE59406A5534CB6`
 
@@ -45,10 +45,10 @@
 
 ## T08 收口（P0）
 
-- [ ] T08.1 全量 `校验.ps1 -含原生` EXIT=0，8.0–8.33 全绿
-- [ ] T08.2 三平台 CI 三 job 全绿，headSha 对齐验证 HEAD
-- [ ] T08.3 `tasks.md` / `checklist.md` / `对拍报告.md` / 路线图 §15.1/§15.3 / CHANGELOG 回写最终证据
-- [ ] T08.4 提交推送，`git status -sb` = `## main...origin/main`（工作区干净）
+- [x] T08.1 全量 `校验.ps1 -含原生` EXIT=0，8.0–8.33 全绿（24m44s；收口时修正 8.33 输出类断言串的合并 case 写法，非原生复验 EXIT=0）
+- [x] T08.2 三平台 CI run `47826063657` 三 job 全绿（windows-latest / ubuntu-latest / macOS Mach-O），headSha `1c39006` 对齐验证 HEAD
+- [x] T08.3 `tasks.md` / `checklist.md` / `对拍报告.md` / 路线图 §15.1/§15.3 / CHANGELOG 回写最终证据
+- [x] T08.4 提交推送，`git status -sb` = `## main...origin/main`（工作区干净）
 
 ---
 
