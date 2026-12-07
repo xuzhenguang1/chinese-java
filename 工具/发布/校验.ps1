@@ -727,12 +727,13 @@ if ($含原生) {
     }
     $adr文件 = @(Get-ChildItem (Join-Path $root "文档\原生\ADR") -Filter "ADR-*.md" -File -ErrorAction SilentlyContinue)
     # M24：ADR-026（Superseded）与 ADR-027（Accepted）；M25 D3：ADR-028（socket 降级非目标，M27 起 Superseded）；
-    # M27：ADR-029（VM 标准库完整能力，取代 ADR-028）、ADR-030（registry 签名）。
+    # M27：ADR-029（VM 标准库完整能力，取代 ADR-028）、ADR-030（registry 签名）；
+    # M28：ADR-031（自举 LLVM 值返回 ABI 参数化）、ADR-032（解释器轨三方对拍口径）。
     # 同为已归档的决策记录，计入齐备数量；作废不等于删除，历史决策仍需可追溯。
-    if ($adr文件.Count -eq 30) {
-        Write-Host "原生 M0：ADR 30 份齐备（含 ADR-026/028 Superseded / ADR-027、029、030 Accepted）" -ForegroundColor Green
+    if ($adr文件.Count -eq 32) {
+        Write-Host "原生 M0：ADR 32 份齐备（含 ADR-026/028 Superseded / ADR-027、029、030、031、032 Accepted）" -ForegroundColor Green
     } else {
-        失败项 "原生 M0 ADR" "ADR 数量应为 30，实际 $($adr文件.Count)"
+        失败项 "原生 M0 ADR" "ADR 数量应为 32，实际 $($adr文件.Count)"
     }
 
     # 8.1) 原生 M1：35 课 Token/AST、黄金快照可重复、词法/语法/新手提示反例
