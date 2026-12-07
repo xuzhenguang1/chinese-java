@@ -335,6 +335,7 @@ static vm_value 字段默认值(vm_type *类型) {
 
 static vm_object *新对象(vm_class *类) {
     vm_object *对象 = (vm_object *)vm_分配(sizeof(vm_object));
+    对象->标签 = VM_OBJ_TAG;    /* M28 T06：显式 tag，还原对象() O(1) 判定 */
     对象->类 = 类;
     /* 收集字段（含父类）默认值 */
     for (vm_class *当前 = 类; 当前; 当前 = 当前->父类) {
@@ -371,7 +372,9 @@ static vm_value 调用方法(vm_machine *机, vm_method *方法, vm_value 这, v
 static vm_value 还原对象(vm_machine *机, vm_value 值) {
     if (值.kind != VM_V_REF || !值.u.p) return 值;
     vm_object *对象 = (vm_object *)值.u.p;
-    /* 保守验证：类指针非空，且指向程序类表中的某个类 */
+    /* M28 T06：优先查显式 tag（O(1)）。tag 由 新对象() 写入，独立于 GC header。 */
+    if (对象->标签 == VM_OBJ_TAG) { 值.kind = VM_V_OBJ; return 值; }
+    /* 兜底：无 tag 的历史/外部引用，沿用类表白名单保守验证（ADR-006 M28 注记）。 */
     vm_class *类 = 对象->类;
     if (!类) return 值;
     for (int i = 0; i < 机->程序->类数; i++) {

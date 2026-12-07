@@ -2243,7 +2243,8 @@ $vm执行源码 = [System.IO.File]::ReadAllText((Join-Path $root "原生\虚拟�
 $解释器源码 = [System.IO.File]::ReadAllText((Join-Path $root "原生\中间表示\src\中文\原生\中间\解释器.java"), [System.Text.Encoding]::UTF8)
 $网络并发对拍源码 = [System.IO.File]::ReadAllText((Join-Path $root "原生\测试\对拍网络并发.ps1"), [System.Text.Encoding]::UTF8)
 $VM必需 = @('VM_V_SOCKET', 'VM_V_POOL', 'VM_V_FUTURE', '网络取文本', '网络连接', '并发固定线程池',
-    '并发提交', '并发取结果', 'vm_池工作线程', 'vm_池关闭全部', 'cjk_gc_enter_thread')
+    '并发提交', '并发取结果', 'vm_池工作线程', 'vm_池关闭全部', 'cjk_gc_enter_thread',
+    'VM_OBJ_TAG', '对象->标签 == VM_OBJ_TAG')   # M28 T06：显式 tag 替代白名单（白名单保留兜底）
 $解释器必需 = @('class 线程池值', 'class 未来值', '并发固定线程池', '并发提交',
     '并发取结果', 'new 解释器(程序, 输出)')
 $对拍必需 = @('并发聚合', 'HTTP', 'socket', 'script:失败', '聚合值一致')
@@ -2255,7 +2256,7 @@ if ($影子栈源码 -notmatch 'CJK_THREAD_LOCAL cjk_frame') {
     $VM缺 += '影子栈线程局部(CJK_THREAD_LOCAL cjk_frame)'
 }
 if ($VM缺.Count -eq 0 -and $解释器缺.Count -eq 0 -and $对拍缺.Count -eq 0) {
-    Write-Host "M27：VM 网络/真并行接线齐备（socket+pool+future + TLS 影子栈 + 聚合值对拍）" -ForegroundColor Green
+    Write-Host "M27/M28：VM 网络/真并行/对象tag 接线齐备（socket+pool+future + TLS 影子栈 + 显式 tag + 聚合值对拍）" -ForegroundColor Green
 } else {
     $详情 = @()
     if ($VM缺.Count -gt 0) { $详情 += "VM 缺：" + ($VM缺 -join "、") }

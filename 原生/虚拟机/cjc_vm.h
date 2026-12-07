@@ -58,7 +58,13 @@ typedef struct vm_field {
     struct vm_field *下一;
 } vm_field;
 
+/* M28 T06：VM 对象显式 tag——用于把 cjk_* 返回的 VM_V_REF 重标记为 VM_V_OBJ。
+ * tag 独立于 GC header（cjk_gc_header）、不参与标记，仅做类型还原的 O(1) 判据。
+ * 魔数取 "CJOB"（CJK Object），小写概率极低，避免与未打 tag 的容器内存误判。 */
+#define VM_OBJ_TAG 0x434A4F42u
+
 typedef struct vm_object {
+    uint32_t 标签;              /* M28：新对象() 置 VM_OBJ_TAG；0 表示无 tag（走类表兜底） */
     vm_class *类;
     vm_field *字段;
 } vm_object;

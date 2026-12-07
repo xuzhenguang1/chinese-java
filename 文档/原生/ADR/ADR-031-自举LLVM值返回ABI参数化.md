@@ -33,4 +33,8 @@ M27 曾在 CI 上放开 linux/darwin 走自举 exe，导致 ELF/Mach-O 产物在
 
 ## 执行留痕
 
-（M28 T02–T04 实施后回填：参数化改动位置、windows A/B 结果、三平台 35/35 结论、MIR 基线迁移与不动点数值、CI 真机回写。）
+- **T02 参数化**：`平台配置.值用引用传递()`（windows=true，linux/darwin=false）；四个收口点按 ABI 分流——`调函数`（形参+实参 `ptr align 8`→`%cjk_value` 集中字符串替换，覆盖 46 处字面量）、`内建LLVM调值`（SysV 直接 `call %cjk_value` 无槽无 load）、`内建LLVM传值`（SysV 按值）、`生成回调包装LLVM`（签名/载入/返回三处）。windows 默认字面量原样，逐字节零回退。
+- **T02 对拍**：`对拍自举IR三平台.ps1` windows 35/35；本机 Windows 用 `-平台 linux/darwin` 生成 IR 文本与 Java 参考前端逐字节对拍，三平台各 35/35（共 105/105），第 22 课此前差异样例已对齐。
+- **T03 CI 恢复**：linux/darwin 自举 IR 对拍步恢复（三 job）；8.32 加 SysV ABI 检查与三平台接线。**D2=谨慎**：驱动生产路径维持 windows-only，切回自举顺延 M29（需 CI 真机 ELF/Mach-O 全绿前置，本机只验 IR 文本）。
+- **T04 基线迁移**：冻结 `自举前端.M28前.mir.txt`，A/B 双实现交叉确认一致（3240293 字符，+4197）后写入新 `自举前端.mir.txt`（100080 行，SHA256 `47f3167e…`）；8.10 不动点 3/3（A==基线==B，100079 行）；8.24 字节码不动点 g1==g2=893112 字节，SHA256 `8EE59406A5534CB6`。
+- **T07 CI 工具链调研**：windows-latest 预装 Clang 版本不足以编译自举 exe（MSVC 14.52 要求 Clang 22+，M27 CI 实测）。三选一结论：**保留优雅跳过**——升级工具链会引入 Actions 步骤复杂度与不稳定性；cache 预编译需上传平台相关二进制（`自举前端.exe` 随目标平台变化），不适合跨 run 缓存；且 D2=谨慎下生产路径不依赖 CI 自举 exe，跳过不阻塞交付。本机 windows 35/35 + IR 三平台 105/105 为真机证据，CI 跳过如实标注不虚报。若 M29 切回自举生产路径，须先解决工具链（届时升级 Actions 镜像/安装 Clang 22+ 并回写）。
