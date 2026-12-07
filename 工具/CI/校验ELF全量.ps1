@@ -47,7 +47,15 @@ function 运行一项([string]$名, [string]$脚本, [hashtable]$参数 = @{}) {
 运行一项 "GC 压力" "GC压力Linux.ps1"
 
 # 5. 网络冒烟。
-运行一项 "网络冒烟" "网络冒烟Linux.ps1"
+# M29：网络探针覆盖标准库全 API 的参考路径，按 M28 T05 既有口径显式走参考前端；
+# 自举路由的 35 课 C/LLVM 真机覆盖已由上方两项承担，不靠此探针验证自举全 API。
+$原前端路由 = [Environment]::GetEnvironmentVariable('CJC_前端路由')
+try {
+    [Environment]::SetEnvironmentVariable('CJC_前端路由', '参考')
+    运行一项 "网络冒烟" "网络冒烟Linux.ps1"
+} finally {
+    [Environment]::SetEnvironmentVariable('CJC_前端路由', $原前端路由)
+}
 
 # 6. 内存检查（ASan 或降级静态分析）。
 运行一项 "内存检查" "内存检查Linux.ps1"

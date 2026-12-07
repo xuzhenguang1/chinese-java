@@ -14,9 +14,6 @@ jobs:
   check:
     name: 校验 (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # M29 T02：固定 LLVM 22+ 后显式指定 clang，避免 Windows 继续命中旧 MSYS clang。
-    env:
-      CJC_CLANG: clang
     strategy:
       fail-fast: false
       matrix:
@@ -32,17 +29,38 @@ jobs:
           distribution: temurin
           java-version: '25'
 
-      # M29 T02：windows-latest 的 MSVC 14.52 要求 Clang 22+，runner 自带版本不足。
-      # 三平台统一安装 LLVM 22 并加入 PATH；驱动用 CJC_CLANG=clang 命中该版本。
-      - name: 固定 LLVM/Clang 22+
+      # M29 T02：Unix runner 固定 LLVM 22；Windows 必须用 MSYS2 的 clang（带 MinGW 的
+      # gcc_s/libstdc++ 库），否则 LLVM 官方 clang 会以 lld-link 报 m.lib/gcc_s.lib 缺失。
+      - name: 固定 LLVM/Clang 22+（Unix）
+        if: runner.os != 'Windows'
         uses: ZhongRuoyu/setup-llvm@v0
         with:
           llvm-version: 22
 
+      - name: 固定 MSYS2 Clang（Windows）
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          release: false
+          update: true
+          install: >-
+            mingw-w64-x86_64-clang
+            mingw-w64-x86_64-lld
+
+      - name: 设置 CJC_CLANG
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_OS -eq 'Windows') {
+            "CJC_CLANG=C:\msys64\mingw64\bin\clang.exe" >> $env:GITHUB_ENV
+          } else {
+            "CJC_CLANG=clang" >> $env:GITHUB_ENV
+          }
+
       - name: 记录 clang 版本
         shell: pwsh
         run: |
-          $行 = clang --version 2>&1 | Select-Object -First 1
+          $行 = & $env:CJC_CLANG --version 2>&1 | Select-Object -First 1
           Write-Host "clang: $行"
           "M29 clang: $行" >> $env:GITHUB_STEP_SUMMARY
 

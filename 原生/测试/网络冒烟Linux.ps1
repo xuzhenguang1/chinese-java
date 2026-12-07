@@ -19,9 +19,12 @@ $结果目录 = Join-Path $工作目录 "结果"
 New-Item -ItemType Directory -Force $结果目录 | Out-Null
 
 $elf = Join-Path $工作目录 "netprobe.elf"
-& $cjc 原生 编译 $探针源 -平台 linux -o $elf *> $null
+$编译日志 = Join-Path $工作目录 "编译日志.txt"
+& $cjc 原生 编译 $探针源 -平台 linux -o $elf *> $编译日志
 if ($LASTEXITCODE -ne 0 -or -not (Test-Path $elf)) {
-    Write-Output "网络探针 ELF 编译失败"; exit 2
+    Write-Output "网络探针 ELF 编译失败（exit $LASTEXITCODE）"
+    Get-Content $编译日志 -Tail 12 -ErrorAction SilentlyContinue | ForEach-Object { Write-Output ("  " + $_) }
+    exit 2
 }
 
 # init 前置脚本（全 ASCII，中文正文用八进制 UTF-8 字节）：
