@@ -126,6 +126,10 @@
         若 (目标.相等("linux") || 目标.相等("darwin")) { 返回 "[25 x i64]"; }
         返回 "[32 x i64]";
     }
+
+    // M28 T02：%cjk_value 的 ABI。Win64 16 字节结构体按 sret/byref；SysV AMD64 按值走寄存器。
+    // 与 Java LLVM平台配置.值用引用传递() 逐位一致：windows=true，linux/darwin=false。
+    公有 静态 布尔 值用引用传递() { 返回 目标.相等("windows"); }
 }
 
 // 与 词表.java 同规则的读取器；只用 文件助手/键值表/集，不依赖正则。
@@ -14290,14 +14294,26 @@
             }
             若 (调用方法 == 空) { i = i + 1; 继续; }
             当前类全名 = cn;
-            开始函数("_cjkcb_" + 自举C生成器.编码(cn), "void",
-                    "ptr sret(%cjk_value) align 8 %ret, ptr %self, ptr align 8 %arg1, "
-                            + "ptr align 8 %arg2, i32 %arg3",
-                    cn + ".回调", 真);
-            字符串 甲 = 新临时();
-            指令(甲 + " = load %cjk_value, ptr %arg1, align 8");
-            字符串 乙 = 新临时();
-            指令(乙 + " = load %cjk_value, ptr %arg2, align 8");
+            // M28 T02：回调签名与 C 侧 cjk_callback 对齐——Win64 sret/byref，SysV 按值返回/传参。
+            布尔 引用传递 = 平台配置.值用引用传递();
+            若 (引用传递) {
+                开始函数("_cjkcb_" + 自举C生成器.编码(cn), "void",
+                        "ptr sret(%cjk_value) align 8 %ret, ptr %self, ptr align 8 %arg1, "
+                                + "ptr align 8 %arg2, i32 %arg3",
+                        cn + ".回调", 真);
+            } 否则 {
+                开始函数("_cjkcb_" + 自举C生成器.编码(cn), "%cjk_value",
+                        "ptr %self, %cjk_value %arg1, %cjk_value %arg2, i32 %arg3",
+                        cn + ".回调", 真);
+            }
+            字符串 甲 = "%arg1";
+            字符串 乙 = "%arg2";
+            若 (引用传递) {
+                甲 = 新临时();
+                指令(甲 + " = load %cjk_value, ptr %arg1, align 8");
+                乙 = 新临时();
+                指令(乙 + " = load %cjk_value, ptr %arg2, align 8");
+            }
             文本构建器 实参 = 新建 文本构建器();
             实参.追加("ptr %self");
             j = 0;
@@ -14322,8 +14338,12 @@
                 指令(结果 + " = call " + LLVM类型(返回型) + " @" + 方法名 + "(" + 实参.转文本() + ")");
                 结果值 = 回调到原生值(返回型, 结果);
             }
-            指令("store %cjk_value " + 结果值 + ", ptr %ret, align 8");
-            终结("ret void");
+            若 (引用传递) {
+                指令("store %cjk_value " + 结果值 + ", ptr %ret, align 8");
+                终结("ret void");
+            } 否则 {
+                终结("ret %cjk_value " + 结果值);
+            }
             当前函数已压帧 = 假;
             IR.函数(当前函数头 + 入口块.转文本() + 函数体.转文本() + "}" + "\n\n");
             i = i + 1;
@@ -14577,9 +14597,15 @@
     }
 
     // 运行时调用：形参声明由调用点给出（含完整 LLVM 类型）；返回 void 时输出空串。
+    // M28 T02：SysV 下 %cjk_value 形参按值传（ptr align 8 → %cjk_value），与 Java 参考前端调() 对齐；
+    // windows 默认路径形参声明原样保留，逐字节不变。
     私有 字符串 调函数(字符串 函数名, 字符串 形参声明, 字符串 实参, 字符串 返回类型) {
-        IR.声明(返回类型, 函数名, 形参声明);
-        字符串 调用 = "call " + 返回类型 + " @" + 函数名 + "(" + 实参 + ")";
+        字符串 实际形参 = 形参声明;
+        若 (!平台配置.值用引用传递()) { 实际形参 = 形参声明.替换("ptr align 8", "%cjk_value"); }
+        IR.声明(返回类型, 函数名, 实际形参);
+        字符串 实际实参 = 实参;
+        若 (!平台配置.值用引用传递()) { 实际实参 = 实参.替换("ptr align 8 ", "%cjk_value "); }
+        字符串 调用 = "call " + 返回类型 + " @" + 函数名 + "(" + 实际实参 + ")";
         若 (返回类型.相等("void")) { 可抛调用(调用); 返回 ""; }
         字符串 r = 新临时();
         可抛调用(r + " = " + 调用);
@@ -14948,19 +14974,29 @@
         返回 槽;
     }
 
-    // 返回 %cjk_value 结构体值（Win64 sret 路径，对齐 LLVM生成器.调）。
+    // 返回 %cjk_value 结构体值（对齐 LLVM生成器.调）。
+    // M28 T02：Win64 走 sret 槽 + load；SysV 按值返回，直接 call %cjk_value，不生成槽与 load。
     私有 字符串 内建LLVM调值(字符串 函数名, 字符串 形参, 字符串 实参) {
+        若 (!平台配置.值用引用传递()) {
+            字符串 形 = 形参.替换("ptr align 8", "%cjk_value");
+            字符串 实 = 实参.替换("ptr align 8 ", "%cjk_value ");
+            IR.声明("%cjk_value", 函数名, 形);
+            字符串 结果 = 新临时();
+            可抛调用(结果 + " = call %cjk_value @" + 函数名 + "(" + 实 + ")");
+            返回 结果;
+        }
         IR.声明("void", 函数名, "ptr sret(%cjk_value) align 8" + (形参.相等("") ? "" : ", " + 形参));
         字符串 槽 = 内建LLVM新值槽();
         可抛调用("call void @" + 函数名 + "(ptr sret(%cjk_value) align 8 " + 槽
                 + (实参.相等("") ? "" : ", " + 实参) + ")");
-        字符串 结果 = 新临时();
-        指令(结果 + " = load %cjk_value, ptr " + 槽 + ", align 8");
-        返回 结果;
+        字符串 值 = 新临时();
+        指令(值 + " = load %cjk_value, ptr " + 槽 + ", align 8");
+        返回 值;
     }
 
-    // %cjk_value 值 → 按引用传参文本（Win64）。
+    // %cjk_value 值 → 传参文本。M28 T02：Win64 按引用槽；SysV 按值（%cjk_value <值>）。
     私有 字符串 内建LLVM传值(字符串 值文本) {
+        若 (!平台配置.值用引用传递()) { 返回 "%cjk_value " + 值文本; }
         字符串 槽 = 内建LLVM新值槽();
         指令("store %cjk_value " + 值文本 + ", ptr " + 槽 + ", align 8");
         返回 "ptr align 8 " + 槽;

@@ -116,10 +116,15 @@ jobs:
         shell: pwsh
         run: ./工具/CI/校验VM跨平台.ps1
 
-      # M27 T09：自举 LLVM 后端三平台 IR 对拍在 windows job 执行（自举 exe 生产路径所在平台）。
-      # linux/darwin 自举 IR 对拍存在已知缺口：SysV ABI 的 cjk_value 按值返回未参数化
-      # （值用引用传递仍走 windows sret），高阶课 IR 与参考前端不一致；原生 ELF/Mach-O
-      # 产物路径已保留参考前端，不受影响。缺口列入 M27 遗留清单，不在此 job 虚报全绿。
+      # M28 T02/T03：自举 LLVM 后端 SysV ABI（cjk_value 按值返回）已参数化，恢复 linux IR 对拍。
+      # 脚本先在本平台用参考前端引导编译自举 exe；若 CI 工具链不足则优雅跳过（不虚报），
+      # 本机 Windows 已用 -平台 linux 逐字节对拍 35/35（IR 文本层面）。
+      - name: 自举 IR 对拍（Linux）
+        if: runner.os == 'Linux'
+        shell: pwsh
+        run: |
+          & ./原生/测试/对拍自举IR三平台.ps1 -平台 linux -根目录 $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
   # M21 ADR-024 G7：Mach-O 真机对拍在 macOS runner 执行（本机 Windows 无 SDK）。
   # 骨架 + CI 待跑口径：本机只做静态断言，真机 35 课 C/LLVM 对拍在此 job 实跑。
@@ -157,5 +162,10 @@ jobs:
         shell: pwsh
         run: ./工具/CI/校验VM跨平台.ps1
 
-      # M27 T09：darwin 自举 IR 对拍同 linux（SysV ABI 缺口），不在本 job 跑；
+      # M28 T02/T03：darwin 自举 IR 对拍恢复（SysV ABI 已参数化）；
       # 真机 Mach-O 产物对拍仍由上方「Mach-O 全量对拍」与 C VM 步骤覆盖。
+      - name: 自举 IR 对拍（macOS）
+        shell: pwsh
+        run: |
+          & ./原生/测试/对拍自举IR三平台.ps1 -平台 darwin -根目录 $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

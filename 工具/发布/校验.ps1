@@ -2316,24 +2316,25 @@ foreach ($条目 in $M27文档断言) {
     }
 }
 
-# 8.32) M27 T09：自举原生后端三平台参数化接线（静态断言，不依赖原生工具链）。
+# 8.32) M27 T09 / M28 T02-T03：自举原生后端三平台参数化与 SysV ABI 接线（静态断言，不依赖原生工具链）。
 $自举前端文本 = [System.IO.File]::ReadAllText((Join-Path $root "原生\自举\自举前端.java"), [System.Text.Encoding]::UTF8)
 $驱动文本 = [System.IO.File]::ReadAllText((Join-Path $root "原生\驱动.ps1"), [System.Text.Encoding]::UTF8)
 $对拍脚本路径 = Join-Path $root "原生\测试\对拍自举IR三平台.ps1"
 $CI文本 = [System.IO.File]::ReadAllText((Join-Path $root ".github\workflows\校验.yml"), [System.Text.Encoding]::UTF8)
 $T09接线 = @(
     @{ 名 = "自举前端三平台配置"; 条件 = $自举前端文本.Contains("类 平台配置") -and $自举前端文本.Contains("[25 x i64]") -and $自举前端文本.Contains("x86_64-apple-macosx10.4.0") },
+    @{ 名 = "M28 SysV ABI 参数化"; 条件 = $自举前端文本.Contains("值用引用传递()") -and $自举前端文本.Contains("call %cjk_value @") },
     @{ 名 = "自举前端 -平台 flag"; 条件 = $自举前端文本.Contains('参数[平台扫描].相等("-平台")') },
     @{ 名 = "驱动放开三平台自举"; 条件 = $驱动文本.Contains("$使用自举前端 = -not $参考前端") -and $驱动文本.Contains("@自举平台参数") },
     @{ 名 = "驱动引导传平台"; 条件 = $驱动文本.Contains('-平台 $平台 2>&1') },
     @{ 名 = "自举 IR 对拍脚本"; 条件 = Test-Path $对拍脚本路径 },
-    @{ 名 = "CI 自举对拍接线"; 条件 = $CI文本.Contains("对拍自举IR三平台.ps1 -平台 windows") -and $CI文本.Contains("SysV ABI 的 cjk_value 按值返回未参数化") }
+    @{ 名 = "CI 自举对拍接线"; 条件 = $CI文本.Contains("对拍自举IR三平台.ps1 -平台 windows") -and $CI文本.Contains("对拍自举IR三平台.ps1 -平台 linux") -and $CI文本.Contains("对拍自举IR三平台.ps1 -平台 darwin") }
 )
 $T09缺 = @($T09接线 | Where-Object { -not $_.条件 } | ForEach-Object { $_.名 })
 if ($T09缺.Count -eq 0) {
-    Write-Host "M27 T09：自举原生后端三平台参数化接线齐备（配置/flag/驱动/CI/对拍）" -ForegroundColor Green
+    Write-Host "M27 T09 / M28 T02：自举原生后端三平台参数化与 SysV ABI 接线齐备（配置/ABI/flag/驱动/CI/对拍）" -ForegroundColor Green
 } else {
-    失败项 "M27 T09 自举三平台接线" ("缺：" + ($T09缺 -join "、"))
+    失败项 "M28 自举三平台接线" ("缺：" + ($T09缺 -join "、"))
 }
 
 Write-Host ""
