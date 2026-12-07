@@ -728,12 +728,13 @@ if ($含原生) {
     $adr文件 = @(Get-ChildItem (Join-Path $root "文档\原生\ADR") -Filter "ADR-*.md" -File -ErrorAction SilentlyContinue)
     # M24：ADR-026（Superseded）与 ADR-027（Accepted）；M25 D3：ADR-028（socket 降级非目标，M27 起 Superseded）；
     # M27：ADR-029（VM 标准库完整能力，取代 ADR-028）、ADR-030（registry 签名）；
-    # M28：ADR-031（自举 LLVM 值返回 ABI 参数化）、ADR-032（解释器轨三方对拍口径）。
+    # M28：ADR-031（自举 LLVM 值返回 ABI 参数化）、ADR-032（解释器轨三方对拍口径）；
+    # M29：ADR-033（自举前端生产路由与回退）。
     # 同为已归档的决策记录，计入齐备数量；作废不等于删除，历史决策仍需可追溯。
-    if ($adr文件.Count -eq 32) {
-        Write-Host "原生 M0：ADR 32 份齐备（含 ADR-026/028 Superseded / ADR-027、029、030、031、032 Accepted）" -ForegroundColor Green
+    if ($adr文件.Count -eq 33) {
+        Write-Host "原生 M0：ADR 33 份齐备（含 ADR-026/028 Superseded / ADR-027、029、030、031、032、033 Accepted）" -ForegroundColor Green
     } else {
-        失败项 "原生 M0 ADR" "ADR 数量应为 32，实际 $($adr文件.Count)"
+        失败项 "原生 M0 ADR" "ADR 数量应为 33，实际 $($adr文件.Count)"
     }
 
     # 8.1) 原生 M1：35 课 Token/AST、黄金快照可重复、词法/语法/新手提示反例
@@ -2326,7 +2327,7 @@ $T09接线 = @(
     @{ 名 = "自举前端三平台配置"; 条件 = $自举前端文本.Contains("类 平台配置") -and $自举前端文本.Contains("[25 x i64]") -and $自举前端文本.Contains("x86_64-apple-macosx10.4.0") },
     @{ 名 = "M28 SysV ABI 参数化"; 条件 = $自举前端文本.Contains("值用引用传递()") -and $自举前端文本.Contains("call %cjk_value @") },
     @{ 名 = "自举前端 -平台 flag"; 条件 = $自举前端文本.Contains('参数[平台扫描].相等("-平台")') },
-    @{ 名 = "驱动放开三平台自举"; 条件 = $驱动文本.Contains("$使用自举前端 = -not $参考前端") -and $驱动文本.Contains("@自举平台参数") },
+    @{ 名 = "驱动路由决策点"; 条件 = $驱动文本.Contains("function 判定前端()") -and $驱动文本.Contains("function 预检自举可用性") -and $驱动文本.Contains("CJC_前端路由") -and $驱动文本.Contains("@自举平台参数") },
     @{ 名 = "驱动引导传平台"; 条件 = $驱动文本.Contains('-平台 $平台 2>&1') },
     @{ 名 = "自举 IR 对拍脚本"; 条件 = Test-Path $对拍脚本路径 },
     @{ 名 = "CI 自举对拍接线"; 条件 = $CI文本.Contains("对拍自举IR三平台.ps1 -平台 windows") -and $CI文本.Contains("对拍自举IR三平台.ps1 -平台 linux") -and $CI文本.Contains("对拍自举IR三平台.ps1 -平台 darwin") }

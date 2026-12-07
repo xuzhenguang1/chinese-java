@@ -21,7 +21,8 @@ param(
     # M17：内存检查（仅 linux 生效）。注入 ASan 编译/链接参数，并并入工具链哈希隔离缓存。
     # ASan 不可用时按 ADR-020 的阶梯降级，本旗标保持"尽力检测"语义，不作为硬门槛。
     [switch]$内存检查,
-    # M22 阶段4：显式指定时强制走 Java 参考前端（回退开关）。默认 windows 走自举 exe。
+    # M22 阶段4 / M29：显式指定时强制走 Java 参考前端（最高优先级回退开关）。
+    # 另可用环境变量 CJC_前端路由（别名 CJC_FRONTEND）=参考|自举 显式选择；默认见 判定前端()。
     [switch]$参考前端
 )
 
@@ -48,19 +49,40 @@ $目标Darwin = $平台 -eq 'darwin'
 # M21：$目标Unix 控制共享 POSIX 路径（运行时 pthread/clock、C++ 源按 C++ 编译）；
 # Windows 保持逐字节既有行为。darwin 与 linux 都走 Unix 分支，但工具链不同。
 $目标Unix = $目标Linux -or $目标Darwin
-# M22 阶段4：windows 且未显式回退时默认走自举 exe。
-# M27 T09：自举 LLVM 后端已参数化三平台（personality / datalayout / triple / jmp_buf），
-# 三平台自举能力由 对拍自举IR三平台.ps1 独立验证（自举 exe vs Java 参考逐字节一致）。
-# 原生 ELF/Mach-O 产物路径仍走 Java 参考前端：CI 三平台实测自举 exe 现场编译产物在部分课
-# （第22课等集合/泛型族）出现段错误（退出码 139），故默认路径不放开 linux/darwin，
-# --参考前端 回退保留；自举 exe 仅 windows 生产路径默认启用。
-$使用自举前端 = -not $参考前端 -and $平台 -eq 'windows'
-# M22 阶段5：治本完成后自举 C/LLVM 后端已覆盖自举前端自身全部内建形态
-# （>>> 右移、链式记录访问器、catch/instanceof 用户异常描述符、字符串比较/构建器长度/
-# 路径文件名/路径转文本/文件列举等），自编译 ERROR_COUNT=0 已验证。生产路径与编译器
-# 自身均走自举 exe（windows），仅 linux/darwin 与 -参考前端 回退参考实现。
-# 首次 bootstrap（构建/自举/自举前端.exe 不存在时）仍由 确保自举exe已编译 用参考前端引导。
-$自举exe路径 = Join-Path $根目录 "构建\自举\自举前端.exe"
+# M29（ADR-033）：生产路由单一决策点。优先级：
+#   -参考前端 > CJC_前端路由/CJC_FRONTEND（参考|自举）> 自动。
+# T05 真机闸门未过前，自动路由维持 windows-only；闸门通过后由 T06 把 $自举生产三平台 改 true。
+# 历史背景：M27 放开 linux/darwin 时 ELF/Mach-O 第22课等曾段错误（exit 139），
+# M28 已修第五处平台量（cjk_value ABI）并达成三平台 IR 35/35，真机产物仍须按闸门验证。
+$宿主平台 = if ($env:OS -eq "Windows_NT") { "windows" } elseif ($IsLinux) { "linux" } elseif ($IsMacOS) { "darwin" } else { "unknown" }
+$前端路由 = [Environment]::GetEnvironmentVariable('CJC_前端路由')
+if (-not $前端路由) { $前端路由 = [Environment]::GetEnvironmentVariable('CJC_FRONTEND') }
+if (-not $前端路由) { $前端路由 = "自动" }
+# T05 全绿前必须为 $false；T06 默认切换时改为 $true。
+$自举生产三平台 = $false
+
+function 判定前端() {
+    if ($参考前端) { return $false }
+    if ($前端路由 -eq "参考") { return $false }
+    if ($前端路由 -eq "自举") { return $true }
+    if ($前端路由 -ne "自动") {
+        [Console]::Error.WriteLine("CJC_前端路由 只接受 参考/自举，实际为：$前端路由")
+        exit 2
+    }
+    $宿主一致 = $宿主平台 -eq $平台
+    return ($宿主一致 -and $平台 -eq "windows") -or ($自举生产三平台 -and $宿主一致)
+}
+$使用自举前端 = 判定前端
+
+# M29：自举 exe 按平台分桶。windows 保持历史路径兼容 8.22 与既有对拍脚本；
+# linux/darwin 使用独立目录，杜绝 PE 被误当作本平台自举 exe 执行。
+$自举exe路径 = if ($平台 -eq "linux") {
+    Join-Path $根目录 "构建\自举\linux\自举前端"
+} elseif ($平台 -eq "darwin") {
+    Join-Path $根目录 "构建\自举\darwin\自举前端.macos"
+} else {
+    Join-Path $根目录 "构建\自举\自举前端.exe"
+}
 $扩展名 = if ($目标Linux) { '.elf' } elseif ($目标Darwin) { '.macos' } else { '.exe' }
 $muslTarget = 'x86_64-linux-musl'
 $muslSysroot = Join-Path $根目录 "构建\工具链\alpine\sysroot"
@@ -184,10 +206,20 @@ function 显示用法 {
     Write-Output "  .\cjc.ps1 原生 llvm 检查 <源文件>"
     Write-Output "  .\cjc.ps1 原生 对拍原生 [路径...]"
     Write-Output "  .\cjc.ps1 原生 词表"
+    Write-Output "  前端路由：-参考前端 或 CJC_前端路由=参考 强制 Java 参考前端；CJC_前端路由=自举 强制自举 exe（仍做平台预检）."
+    Write-Output "  CJC_CLANG 可覆盖 clang 路径（CI 固定 LLVM 22+ 时使用）."
     Write-Output "  M1 词法语法，M2 语义/MIR/解释器，M3 C 后端（教程 01–08）。"
 }
 
 function 查找clang {
+    # M29 T02：CI 固定 LLVM 22+ 后通过 CJC_CLANG 显式指定，避免 Windows 继续命中旧 MSYS clang
+    # （MSVC 14.52 要求 Clang 22+）。可为绝对路径或 PATH 中的命令名。
+    $覆盖 = [Environment]::GetEnvironmentVariable('CJC_CLANG')
+    if ($覆盖) {
+        if (Test-Path -LiteralPath $覆盖) { return $覆盖 }
+        $覆盖命令 = Get-Command $覆盖 -ErrorAction SilentlyContinue
+        if ($覆盖命令) { return $覆盖命令.Source }
+    }
     foreach ($候选 in @("C:\msys64\mingw64\bin\clang.exe")) {
         if (Test-Path $候选) {
             return $候选
@@ -282,6 +314,23 @@ function 确保自举exe已编译 {
     }
 }
 
+# M29（ADR-033）：生产路由预检。平台不一致/产物不可用一律 fail-closed，不静默回退参考前端。
+function 预检自举可用性 {
+    if ($宿主平台 -ne $平台) {
+        [Console]::Error.WriteLine("自举路由预检失败：宿主平台为 $宿主平台，目标平台为 $平台；禁止跨平台执行自举 exe。")
+        exit 2
+    }
+    确保自举exe已编译
+    if (-not (Test-Path -LiteralPath $自举exe路径)) {
+        [Console]::Error.WriteLine("自举路由预检失败：自举 exe 不存在：$自举exe路径")
+        exit 2
+    }
+    if ($宿主平台 -ne "windows") {
+        $chmod = Get-Command chmod -ErrorAction SilentlyContinue
+        if ($chmod) { & $chmod.Source +x $自举exe路径 2>$null }
+    }
+}
+
 # 自举单源命令把入参源路径原样写进 #line / cjk_set_source；而参考前端会先相对化到根目录。
 # 因此单源走自举时传"相对根目录"的路径，并临时切换工作目录到根目录供其读取。
 function 取根相对源 {
@@ -331,8 +380,11 @@ function 取文本哈希 {
 function 取工具链哈希 {
     # 平台/target/sysroot 纳入哈希：切换平台后缓存必然失效，避免 PE/ELF 串味。
     $文本 = 取文件哈希 $PSCommandPath + "|平台=" + $平台
-    # M22 阶段4：前端来源纳入哈希，避免自举/参考两条路径的 C/IR 串缓存。
+    # M22 阶段4 / M29：前端来源与显式路由纳入哈希，避免自举/参考两条路径的 C/IR 串缓存。
+    $文本 += "|路由=" + $前端路由
     $文本 += "|前端=" + $(if ($使用自举前端) { "自举" } else { "参考" })
+    # M29：自举 exe 重建后必须重编，避免新 exe 复用旧缓存产物。
+    if ($使用自举前端) { $文本 += "|自举exe=" + (取文件哈希 $自举exe路径) }
     # M17：内存检查开关纳入哈希，避免 ASan 产物与普通产物串缓存。
     $文本 += "|内存检查=" + $(if ($启用内存检查) { "1" } else { "0" })
     if ($目标Linux) {
@@ -878,6 +930,8 @@ switch ($子命令) {
         $clangPP = 查找clangPP $clang
 
         $运行时 = 取运行时信息
+        # M29：自举 exe 哈希并入缓存键前必须先预检/引导，否则键里会缺哈希。
+        if ($使用自举前端) { 预检自举可用性 }
         $工具链哈希 = 取工具链哈希
         # M15：依赖清单闭包哈希并入缓存键（改依赖即触发重编）。无清单时为空串，行为不变。
         $script:依赖哈希 = 取依赖哈希 $清单
@@ -905,7 +959,7 @@ switch ($子命令) {
         }
 
         if ($使用自举前端) {
-            确保自举exe已编译
+            预检自举可用性
             Write-Output "前端：自举"
         } else {
             Write-Output "前端：参考"
@@ -1053,6 +1107,8 @@ switch ($子命令) {
         }
 
         $运行时 = 取运行时信息
+        # M29：自举 exe 哈希并入缓存键前必须先预检/引导，否则键里会缺哈希。
+        if ($使用自举前端) { 预检自举可用性 }
         $工具链哈希 = 取工具链哈希
         # M15：依赖清单闭包哈希并入缓存键（改依赖即触发重编）。无清单时为空串，行为不变。
         $script:依赖哈希 = 取依赖哈希 $清单
@@ -1079,7 +1135,7 @@ switch ($子命令) {
         }
 
         if ($使用自举前端) {
-            确保自举exe已编译
+            预检自举可用性
             Write-Output "前端：自举"
         } else {
             Write-Output "前端：参考"

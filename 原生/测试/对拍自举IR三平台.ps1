@@ -19,7 +19,14 @@ if ($env:OS -eq "Windows_NT") { chcp 65001 | Out-Null }
 
 $类目录 = Join-Path $根目录 "构建\原生\前端\classes"
 $主类 = "中文.原生.前端.前端主程序"
-$自举exe = Join-Path $根目录 "构建\自举\自举前端.exe"
+# M29 ADR-033：自举 exe 按平台分桶；windows 保持历史路径以兼容既有脚本与 8.22 断言。
+$自举exe = if ($平台 -eq "linux") {
+    Join-Path $根目录 "构建\自举\linux\自举前端"
+} elseif ($平台 -eq "darwin") {
+    Join-Path $根目录 "构建\自举\darwin\自举前端.macos"
+} else {
+    Join-Path $根目录 "构建\自举\自举前端.exe"
+}
 $工作 = Join-Path $根目录 "构建\对拍自举IR\$平台"
 $教程 = Join-Path $根目录 "教程"
 New-Item -ItemType Directory -Force $工作 | Out-Null
@@ -57,12 +64,10 @@ if ($需重建) {
     }
     # pwsh 7 下被调 .ps1 的 exit 不一定传播到 $LASTEXITCODE，改以产物存在为成功判据（编译失败不会产出 exe）。
     if (-not (Test-Path $自举exe)) {
-        # CI runner 工具链可能与本机不同（如 windows-latest 的 MSVC 14.52 要求 Clang 22+，
-        # 而 runner 自带 clang 更旧），导致自举 exe 无法现场编译。此时如实跳过并在 CI 标注，
-        # 真机证据由本机 35/35 + 已通过的 CI 平台提供，不虚报全绿、也不因环境差异阻塞管线。
-        Write-Output "对拍自举IR：本平台自举 exe 现场编译失败，跳过（工具链环境差异，非能力回退）"
+        # M29 T02：CI 已固定 LLVM 22+ 并允许 CJC_CLANG 覆盖；生产路由语境不再优雅跳过。
+        Write-Output "对拍自举IR：本平台自举 exe 现场编译失败（工具链闸门未过，不虚报全绿）"
         Get-Content $引导日志 -Tail 8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Output ("  " + $_) }
-        exit 0
+        exit 1
     }
 }
 # 参考 classes 由引导编译连带产出；若仍缺失（如 exe 预存但 classes 被清理），显式编译一次。
