@@ -2345,7 +2345,7 @@ $三方接线 = @(
     @{ 名 = "解释器网络内建"; 条件 = $解释器源码.Contains('case "网络连接"') -and $解释器源码.Contains('case "网络发送"') -and $解释器源码.Contains('case "网络接收"') },
     @{ 名 = "解释器日志内建"; 条件 = $解释器源码.Contains('case "日志信息"') -and $解释器源码.Contains('case "日志设置级别"') },
     @{ 名 = "解释器 JSON 内建"; 条件 = $解释器源码.Contains('case "数据转JSON"') -and $解释器源码.Contains('写JSON值') },
-    @{ 名 = "解释器输出类内建"; 条件 = $解释器源码.Contains('case "输出打印行"') },
+    @{ 名 = "解释器输出类内建"; 条件 = $解释器源码.Contains('case "输出打印", "输出打印多", "输出打印行"') -and $解释器源码.Contains('输出错误多') },
     @{ 名 = "三方对拍脚本"; 条件 = $网络并发源码.Contains('function 运行解释器') -and $网络并发源码.Contains('i文本 -ceq $v文本') -and $网络并发源码.Contains('解释器轨缺项') },
     @{ 名 = "三方对拍文案"; 条件 = $网络并发源码.Contains('三方聚合值一致') }
 )
