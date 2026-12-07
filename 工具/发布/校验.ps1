@@ -2337,6 +2337,24 @@ if ($T09缺.Count -eq 0) {
     失败项 "M28 自举三平台接线" ("缺：" + ($T09缺 -join "、"))
 }
 
+# 8.33) M28 T05：解释器轨三方对拍接线（静态断言；实跑由 对拍网络并发.ps1 承担）。
+$解释器源码 = [System.IO.File]::ReadAllText((Join-Path $root "原生\中间表示\src\中文\原生\中间\解释器.java"), [System.Text.Encoding]::UTF8)
+$网络并发源码 = [System.IO.File]::ReadAllText((Join-Path $root "原生\测试\对拍网络并发.ps1"), [System.Text.Encoding]::UTF8)
+$三方接线 = @(
+    @{ 名 = "解释器网络内建"; 条件 = $解释器源码.Contains('case "网络连接"') -and $解释器源码.Contains('case "网络发送"') -and $解释器源码.Contains('case "网络接收"') },
+    @{ 名 = "解释器日志内建"; 条件 = $解释器源码.Contains('case "日志信息"') -and $解释器源码.Contains('case "日志设置级别"') },
+    @{ 名 = "解释器 JSON 内建"; 条件 = $解释器源码.Contains('case "数据转JSON"') -and $解释器源码.Contains('写JSON值') },
+    @{ 名 = "解释器输出类内建"; 条件 = $解释器源码.Contains('case "输出打印行"') },
+    @{ 名 = "三方对拍脚本"; 条件 = $网络并发源码.Contains('function 运行解释器') -and $网络并发源码.Contains('i文本 -ceq $v文本') -and $网络并发源码.Contains('解释器轨缺项') },
+    @{ 名 = "三方对拍文案"; 条件 = $网络并发源码.Contains('三方聚合值一致') }
+)
+$三方缺 = @($三方接线 | Where-Object { -not $_.条件 } | ForEach-Object { $_.名 })
+if ($三方缺.Count -eq 0) {
+    Write-Host "M28 T05：解释器轨三方对拍接线齐备（网络/日志/JSON/输出 + 脚本三方）" -ForegroundColor Green
+} else {
+    失败项 "M28 解释器三方对拍接线" ("缺：" + ($三方缺 -join "、"))
+}
+
 Write-Host ""
 if ($失败.Count -eq 0) {
     Write-Host "全部校验通过。" -ForegroundColor Green

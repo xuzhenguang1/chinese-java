@@ -1,8 +1,8 @@
-﻿# M27 T04：网络/并发两方聚合值对拍（JVM 参考运行 vs C VM）。
+﻿# M27 T04 / M28 T05：网络/并发三方聚合值对拍（JVM 参考运行 vs 解释器轨 vs C VM）。
 # 口径：设计稿 §3.4「顺序无关用例 + 聚合值对拍」——不比较线程名/执行顺序/时序，
 # 只比较聚合结果与最终状态；HTTP/socket 走本地服务，固定响应。
-# 说明：中间表示解释器轨尚未接标准库后四类内建（含 输出打印行/并发），
-# 故本脚本按 JVM 参考 + C VM 两方对拍；解释器轨缺口记入 T12 遗留清单。
+# M28 T05：解释器轨补齐网络/日志/数据(JSON) 内建后，升级为三方对拍（ADR-032）；
+# 解释器轨用中文类型源码（线程池/未来/响应），与 C VM 同源码、与 MIR 语义一致。
 # 用法: pwsh -File 原生/测试/对拍网络并发.ps1 [-根目录 <目录>]
 param([string]$根目录 = (Resolve-Path "$PSScriptRoot\..\..").Path)
 
@@ -82,21 +82,36 @@ function 编译并运行VM([string]$源, [string]$主类, [string]$出, [string]
     & $虚拟机 $字节码 1> $出 2> $错
     return $LASTEXITCODE
 }
+# M28 T05：解释器轨——前端主程序「运行」子命令直接解释 MIR（中文类型源码）。
+function 运行解释器([string]$源, [string]$出, [string]$错) {
+    & java "-Dstdout.encoding=UTF-8" "-Dstderr.encoding=UTF-8" "-Dfile.encoding=UTF-8" -cp $类目录 `
+        "中文.原生.前端.前端主程序" 运行 $根目录 $源 1> $出 2> $错
+    return $LASTEXITCODE
+}
 function 对拍([string]$名, [string]$jvm源, [string]$vm源, [string]$主类) {
     $j出 = Join-Path $工作 "$名.jvm.out"; $j错 = Join-Path $工作 "$名.jvm.err"
+    $i出 = Join-Path $工作 "$名.interp.out"; $i错 = Join-Path $工作 "$名.interp.err"
     $v出 = Join-Path $工作 "$名.vm.out";  $v错 = Join-Path $工作 "$名.vm.err"
     $j码 = 运行JVM $jvm源 $主类 $j出 $j错
+    $i码 = 运行解释器 $vm源 $i出 $i错
     $v码 = 编译并运行VM $vm源 $主类 $v出 $v错
-    $j文本 = 归一化 $j出; $v文本 = 归一化 $v出
-    $j诊断 = 归一化 $j错
+    $j文本 = 归一化 $j出; $i文本 = 归一化 $i出; $v文本 = 归一化 $v出
+    $j诊断 = 归一化 $j错; $i诊断 = 归一化 $i错
     if ($j诊断 -match '运行失败|错误:|错误：|Exception|异常') {
         $script:失败 += ("{0} JVM 侧诊断：{1}" -f $名, ($j诊断 -split "`n" | Select-Object -First 3) -join " / ")
         return
     }
-    if ($j码 -eq 0 -and $v码 -eq 0 -and $j文本 -ceq $v文本) {
-        Write-Output ("  通过：{0} 聚合值一致（{1}）" -f $名, $j文本)
+    # M28 T05：解释器轨缺项的中文诊断（ADR-032：不静默、不以两方冒充三方）。
+    if ($i码 -ne 0 -or $i诊断 -match '暂不支持|未实现|Unsupported|解释器异常|Exception') {
+        $script:失败 += ("{0} 解释器轨缺项或异常（exit={1}）：{2}" -f $名, $i码,
+            (($i诊断 -split "`n" | Select-Object -First 3) -join " / "))
+        return
+    }
+    if ($j码 -eq 0 -and $i码 -eq 0 -and $v码 -eq 0 -and $j文本 -ceq $i文本 -and $i文本 -ceq $v文本) {
+        Write-Output ("  通过：{0} 三方聚合值一致（{1}）" -f $名, $j文本)
     } else {
-        $script:失败 += ("{0}：JVM exit={1} out={2}；VM exit={3} out={4}" -f $名, $j码, $j文本, $v码, $v文本)
+        $script:失败 += ("{0}：JVM exit={1} out={2}；解释器 exit={3} out={4}；VM exit={5} out={6}" -f
+            $名, $j码, $j文本, $i码, $i文本, $v码, $v文本)
     }
 }
 
@@ -199,7 +214,8 @@ if ($pythonCmd) {
 import socket
 s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("127.0.0.1", 18922)); s.listen(4)
-for _ in range(2):
+# M28 T05：三方对拍（JVM + 解释器 + C VM）各连一次，故接受 3 次（两方时 2 次）。
+for _ in range(3):
     c,_ = s.accept(); d = c.recv(256); c.sendall(d); c.close()
 s.close()
 '@
@@ -253,7 +269,7 @@ s.close()
 }
 
 if ($script:失败.Count -eq 0) {
-    Write-Output "网络并发对拍：通过（并发聚合 + HTTP + socket 聚合值一致）"
+    Write-Output "网络并发对拍：通过（JVM + 解释器 + C VM 三方；并发聚合 + HTTP + socket 聚合值一致）"
     exit 0
 }
 Write-Output "网络并发对拍：失败"

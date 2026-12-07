@@ -162,6 +162,25 @@ public final class 解释器 {
         未来值(Future<Object> 未来) { this.未来 = 未来; }
     }
 
+    /* M28 T05：解释器轨三方对拍——HTTP 响应值（状态码 + 正文）。 */
+    private static final class 响应值 {
+        final int 状态码;
+        final String 正文;
+        响应值(int 状态码, String 正文) { this.状态码 = 状态码; this.正文 = 正文; }
+    }
+
+    /* M28 T05：原始 socket 连接值。 */
+    private static final class 网络连接值 {
+        final java.net.Socket 套;
+        网络连接值(java.net.Socket 套) { this.套 = 套; }
+    }
+
+    /* M28 T05：日志记录器值（命名 logger，级别 1=调试 2=信息 3=警告 4=错误）。 */
+    private static final class 日志记录器值 {
+        final java.util.logging.Logger 记录器;
+        日志记录器值(java.util.logging.Logger 记录器) { this.记录器 = 记录器; }
+    }
+
     private static final class 收集器值 {
         final String 种类;
         final String 分隔;
@@ -932,6 +951,25 @@ public final class 解释器 {
                 }
                 return null;
             }
+            /* M28 T05：标准库 输出类（与打印行/打印语法糖同语义，C VM 输出打印* 对齐）。 */
+            case "输出打印", "输出打印多", "输出打印行", "输出打印行多", "输出错误", "输出错误多", "输出换行" -> {
+                if (x.名().equals("输出换行")) {
+                    输出.println("");
+                    return null;
+                }
+                StringBuilder 文本 = new StringBuilder();
+                for (中间代码.表达式 项 : x.实参()) {
+                    文本.append(值转文本(求值(项)));
+                }
+                if (x.名().equals("输出错误") || x.名().equals("输出错误多")) {
+                    输出.println(文本);
+                } else if (x.名().equals("输出打印行") || x.名().equals("输出打印行多")) {
+                    输出.println(文本);
+                } else {
+                    输出.print(文本);
+                }
+                return null;
+            }
             case "空操作" -> {
                 return null;
             }
@@ -1422,6 +1460,118 @@ public final class 解释器 {
             }
             case "并发当前线程名" -> {
                 return Thread.currentThread().getName();
+            }
+            /* --- M28 T05：网络（HTTP + socket），语义对齐 C VM（UTF-8、5 秒超时） --- */
+            case "网络取文本" -> {
+                return 网络取文本(值转文本(实参求值(x, 0)));
+            }
+            case "网络取状态码" -> {
+                return 网络取响应(值转文本(实参求值(x, 0))).状态码;
+            }
+            case "网络取" -> {
+                return 网络取响应(值转文本(实参求值(x, 0)));
+            }
+            case "网络下载到" -> {
+                响应值 响应 = 网络取响应(值转文本(实参求值(x, 0)));
+                Object 目标 = 实参求值(x, 1);
+                java.nio.file.Path 路径 = 目标 instanceof 路径值 p ? p.路径
+                        : java.nio.file.Path.of(值转文本(目标));
+                try {
+                    java.nio.file.Files.writeString(路径, 响应.正文);
+                } catch (java.io.IOException 异常) {
+                    throw new 解释器异常("下载写入失败：" + 异常.getMessage());
+                }
+                return null;
+            }
+            case "网络响应状态码" -> {
+                Object 接收 = x.接收者() == null ? 实参求值(x, 0) : 求值(x.接收者());
+                return 接收 instanceof 响应值 r ? r.状态码 : 0;
+            }
+            case "网络响应正文" -> {
+                Object 接收 = x.接收者() == null ? 实参求值(x, 0) : 求值(x.接收者());
+                return 接收 instanceof 响应值 r ? r.正文 : "";
+            }
+            case "网络连接" -> {
+                String 主机 = 值转文本(实参求值(x, 0));
+                int 端口 = 到整数(实参求值(x, 1));
+                try {
+                    java.net.Socket 套 = new java.net.Socket();
+                    套.connect(new java.net.InetSocketAddress(主机, 端口), 5000);
+                    套.setSoTimeout(5000);
+                    return new 网络连接值(套);
+                } catch (java.io.IOException 异常) {
+                    throw new 解释器异常("网络连接失败：" + 异常.getMessage());
+                }
+            }
+            case "网络发送" -> {
+                Object 值 = 实参求值(x, 0);
+                if (!(值 instanceof 网络连接值 连接)) {
+                    throw new 解释器异常("网络连接为空");
+                }
+                try {
+                    java.io.OutputStream 流 = 连接.套.getOutputStream();
+                    byte[] 字节 = 值转文本(实参求值(x, 1)).getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                    流.write(字节);
+                    流.flush();
+                    return 字节.length;
+                } catch (java.io.IOException 异常) {
+                    throw new 解释器异常("网络发送失败：" + 异常.getMessage());
+                }
+            }
+            case "网络接收" -> {
+                Object 值 = 实参求值(x, 0);
+                if (!(值 instanceof 网络连接值 连接)) {
+                    throw new 解释器异常("网络连接为空");
+                }
+                int 上限 = 到整数(实参求值(x, 1));
+                try {
+                    byte[] 缓冲 = new byte[Math.max(1, 上限)];
+                    int 数 = 连接.套.getInputStream().read(缓冲);
+                    return new String(缓冲, 0, Math.max(0, 数), java.nio.charset.StandardCharsets.UTF_8);
+                } catch (java.io.IOException 异常) {
+                    throw new 解释器异常("网络接收失败：" + 异常.getMessage());
+                }
+            }
+            case "网络关闭" -> {
+                Object 值 = 实参求值(x, 0);
+                if (值 instanceof 网络连接值 连接) {
+                    try { 连接.套.close(); } catch (java.io.IOException 忽略) { }
+                }
+                return null;
+            }
+            /* --- M28 T05：日志（java.util.logging 命名 logger） --- */
+            case "日志取", "日志控制台" -> {
+                String 名 = 值转文本(实参求值(x, 0));
+                return new 日志记录器值(java.util.logging.Logger.getLogger(名));
+            }
+            case "日志信息", "日志警告", "日志错误", "日志调试" -> {
+                Object 器值 = 实参求值(x, 0);
+                java.util.logging.Logger 记录器 = 器值 instanceof 日志记录器值 l
+                        ? l.记录器 : java.util.logging.Logger.getLogger("");
+                String 消息 = 值转文本(实参求值(x, 1));
+                java.util.logging.Level 级别 = switch (x.名()) {
+                    case "日志调试" -> java.util.logging.Level.FINE;
+                    case "日志警告" -> java.util.logging.Level.WARNING;
+                    case "日志错误" -> java.util.logging.Level.SEVERE;
+                    default -> java.util.logging.Level.INFO;
+                };
+                记录器.log(级别, 消息);
+                return null;
+            }
+            case "日志设置级别" -> {
+                Object 器值 = 实参求值(x, 0);
+                java.util.logging.Logger 记录器 = 器值 instanceof 日志记录器值 l
+                        ? l.记录器 : java.util.logging.Logger.getLogger("");
+                String 级 = 值转文本(实参求值(x, 1)).toUpperCase();
+                记录器.setLevel(java.util.logging.Level.parse(级));
+                return null;
+            }
+            /* --- M28 T05：数据 JSON --- */
+            case "数据转JSON" -> {
+                return 转JSON(实参求值(x, 0), false);
+            }
+            case "数据转JSON美化" -> {
+                return 转JSON(实参求值(x, 0), true);
             }
             case "可选值存在时" -> {
                 可选值容器 容器 = 是可选值(求值(x.接收者()));
@@ -2457,6 +2607,113 @@ public final class 解释器 {
             return "数组";
         }
         return String.valueOf(值);
+    }
+
+    /* M28 T05：HTTP GET，对齐 C VM 的 cjk_http_*（UTF-8、5 秒超时）。 */
+    private 响应值 网络取响应(String 网址) {
+        try {
+            java.net.http.HttpClient 客户 = java.net.http.HttpClient.newBuilder()
+                    .connectTimeout(java.time.Duration.ofSeconds(5)).build();
+            java.net.http.HttpRequest 请求 = java.net.http.HttpRequest.newBuilder(
+                    java.net.URI.create(网址)).timeout(java.time.Duration.ofSeconds(5)).GET().build();
+            java.net.http.HttpResponse<String> 响应 = 客户.send(请求,
+                    java.net.http.HttpResponse.BodyHandlers.ofString(
+                            java.nio.charset.StandardCharsets.UTF_8));
+            return new 响应值(响应.statusCode(), 响应.body());
+        } catch (Exception 异常) {
+            throw new 解释器异常("网络请求失败：" + 异常.getMessage());
+        }
+    }
+
+    private String 网络取文本(String 网址) {
+        return 网络取响应(网址).正文;
+    }
+
+    /* M28 T05：JSON 编码，逐字节对齐 C 运行时 JSON值/JSON对象/JSON字符串。 */
+    private String 转JSON(Object 值, boolean 美化) {
+        StringBuilder 结果 = new StringBuilder();
+        写JSON值(结果, 值, 美化, 0);
+        return 结果.toString();
+    }
+
+    private void 写JSON缩进(StringBuilder b, int 深度) {
+        b.append('\n');
+        for (int i = 0; i < 深度 * 2; i++) {
+            b.append(' ');
+        }
+    }
+
+    private void 写JSON字符串(StringBuilder b, String 文本) {
+        b.append('"');
+        if (文本 != null) {
+            for (int i = 0; i < 文本.length(); i++) {
+                char c = 文本.charAt(i);
+                switch (c) {
+                    case '"' -> b.append("\\\"");
+                    case '\\' -> b.append("\\\\");
+                    case '\n' -> b.append("\\n");
+                    case '\r' -> b.append("\\r");
+                    case '\t' -> b.append("\\t");
+                    case '\b' -> b.append("\\b");
+                    case '\f' -> b.append("\\f");
+                    default -> {
+                        if (c < 0x20) {
+                            b.append(String.format("\\u%04x", (int) c));
+                        } else {
+                            b.append(c);
+                        }
+                    }
+                }
+            }
+        }
+        b.append('"');
+    }
+
+    private void 写JSON值(StringBuilder b, Object 值, boolean 美化, int 深度) {
+        if (值 == null) {
+            b.append("null");
+        } else if (值 instanceof Boolean x) {
+            b.append(x ? "true" : "false");
+        } else if (值 instanceof Character x) {
+            写JSON字符串(b, String.valueOf(x));
+        } else if (值 instanceof Float x) {
+            if (x.isNaN() || x.isInfinite()) { b.append("null"); } else { b.append(x); }
+        } else if (值 instanceof Double x) {
+            if (x.isNaN() || x.isInfinite()) { b.append("null"); } else { b.append(x); }
+        } else if (值 instanceof String x) {
+            写JSON字符串(b, x);
+        } else if (值 instanceof 清单值 容器) {
+            写JSON数组(b, 容器.项, 美化, 深度);
+        } else if (值 instanceof 集值 容器) {
+            写JSON数组(b, 容器.项, 美化, 深度);
+        } else if (值 instanceof 字典值 容器) {
+            b.append('{');
+            int 索引 = 0;
+            for (Map.Entry<Object, Object> 项 : 容器.项.entrySet()) {
+                if (索引 > 0) { b.append(','); }
+                if (美化) { 写JSON缩进(b, 深度 + 1); }
+                写JSON字符串(b, 值转文本(项.getKey()));
+                b.append(':');
+                if (美化) { b.append(' '); }
+                写JSON值(b, 项.getValue(), 美化, 深度 + 1);
+                索引 = 索引 + 1;
+            }
+            if (美化 && 索引 > 0) { 写JSON缩进(b, 深度); }
+            b.append('}');
+        } else {
+            写JSON字符串(b, 值转文本(值));
+        }
+    }
+
+    private void 写JSON数组(StringBuilder b, List<Object> 项, boolean 美化, int 深度) {
+        b.append('[');
+        for (int i = 0; i < 项.size(); i++) {
+            if (i > 0) { b.append(','); }
+            if (美化) { 写JSON缩进(b, 深度 + 1); }
+            写JSON值(b, 项.get(i), 美化, 深度 + 1);
+        }
+        if (美化 && !项.isEmpty()) { 写JSON缩进(b, 深度); }
+        b.append(']');
     }
 
     private Object 取负(类型 类型, Object 值) {
