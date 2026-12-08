@@ -85,6 +85,17 @@ jobs:
         shell: pwsh
         run: .\原生\虚拟机\构建虚拟机.ps1
 
+      # M30 T03.1：上传 Windows VM 二进制为 artifact，供发布流程汇总（可复现、来源可审计）。
+      - name: 上传 C VM artifact（Windows）
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cjc-vm-windows
+          path: |
+            构建/字节码/cjc_vm.exe
+            构建/字节码/预编译/windows/VM-SHA256.txt
+          if-no-files-found: error
+
       - name: C VM 35 课对拍（Windows）
         if: runner.os == 'Windows'
         shell: pwsh
@@ -169,6 +180,32 @@ jobs:
         shell: pwsh
         run: ./工具/CI/校验VM跨平台.ps1
 
+      # M30 T03.1：为 Linux VM 二进制补可复现清单并上传 artifact（校验VM跨平台.ps1 已构建二进制）。
+      - name: VM 清单与 artifact（Linux）
+        if: runner.os == 'Linux'
+        shell: pwsh
+        run: |
+          $vm = Join-Path $env:GITHUB_WORKSPACE '构建/字节码/cjc_vm'
+          if (-not (Test-Path $vm)) { Write-Error "VM 二进制缺失：$vm"; exit 1 }
+          $清单目录 = Join-Path $env:GITHUB_WORKSPACE '构建/字节码/预编译/linux'
+          New-Item -ItemType Directory -Force $清单目录 | Out-Null
+          Copy-Item -LiteralPath $vm -Destination (Join-Path $清单目录 'cjc_vm') -Force
+          $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $vm).Hash
+          $版本行 = (clang --version 2>&1 | Select-Object -First 1)
+          $清单行 = @('# M30 VM 预编译清单（Linux）', "平台=linux", "二进制=cjc_vm", "SHA256=$sha", "大小字节=$((Get-Item $vm).Length)", "工具链=$版本行", "构建命令=bash 工具/CI/构建虚拟机.sh")
+          Set-Content -LiteralPath (Join-Path $清单目录 'VM-SHA256.txt') -Value $清单行 -Encoding utf8
+          "M30 linux VM SHA256: $sha" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: 上传 C VM artifact（Linux）
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cjc-vm-linux
+          path: |
+            构建/字节码/预编译/linux/cjc_vm
+            构建/字节码/预编译/linux/VM-SHA256.txt
+          if-no-files-found: error
+
       # M28 T02/T03：自举 LLVM 后端 SysV ABI（cjk_value 按值返回）已参数化，恢复 linux IR 对拍。
       # M29 T02：本平台用参考前端引导编译自举 exe；工具链不足即失败，不再优雅跳过。
       # 本机 Windows 已用 -平台 linux 逐字节对拍 35/35（IR 文本层面）。
@@ -248,6 +285,32 @@ jobs:
         if: ${{ always() }}
         shell: pwsh
         run: ./工具/CI/校验VM跨平台.ps1
+
+      # M30 T03.1：为 macOS VM 二进制补可复现清单并上传 artifact（校验VM跨平台.ps1 已构建二进制）。
+      - name: VM 清单与 artifact（macOS）
+        if: ${{ always() }}
+        shell: pwsh
+        run: |
+          $vm = Join-Path $env:GITHUB_WORKSPACE '构建/字节码/cjc_vm'
+          if (-not (Test-Path $vm)) { Write-Error "VM 二进制缺失：$vm"; exit 1 }
+          $清单目录 = Join-Path $env:GITHUB_WORKSPACE '构建/字节码/预编译/darwin'
+          New-Item -ItemType Directory -Force $清单目录 | Out-Null
+          Copy-Item -LiteralPath $vm -Destination (Join-Path $清单目录 'cjc_vm') -Force
+          $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $vm).Hash
+          $版本行 = (clang --version 2>&1 | Select-Object -First 1)
+          $清单行 = @('# M30 VM 预编译清单（Darwin）', "平台=darwin", "二进制=cjc_vm", "SHA256=$sha", "大小字节=$((Get-Item $vm).Length)", "工具链=$版本行", "构建命令=bash 工具/CI/构建虚拟机.sh")
+          Set-Content -LiteralPath (Join-Path $清单目录 'VM-SHA256.txt') -Value $清单行 -Encoding utf8
+          "M30 darwin VM SHA256: $sha" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: 上传 C VM artifact（macOS）
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: cjc-vm-darwin
+          path: |
+            构建/字节码/预编译/darwin/cjc_vm
+            构建/字节码/预编译/darwin/VM-SHA256.txt
+          if-no-files-found: error
 
       # M28 T02/T03：darwin 自举 IR 对拍恢复（SysV ABI 已参数化）；
       # 真机 Mach-O 产物对拍仍由上方「Mach-O 全量对拍」与 C VM 步骤覆盖。

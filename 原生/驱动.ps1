@@ -847,9 +847,22 @@ switch ($子命令) {
             Write-Output "用法：.\cjc.ps1 原生 运行虚拟机 <.cjc 文件...>"
             exit 2
         }
-        $vmexe = Join-Path $根目录 "构建\字节码\cjc_vm.exe"
-        if (-not (Test-Path $vmexe)) {
-            Write-Output "未找到 cjc_vm.exe；请先运行 .\cjc.ps1 原生 构建虚拟机"
+        # M30 T02：三平台统一探测，不再硬编码 .exe。
+        # 优先级：发布包随附预编译（原生\虚拟机\预编译\<平台>）→ 本地构建（构建\字节码）。
+        # 与 对拍虚拟机.ps1 同口径：同时认 cjc_vm.exe / cjc_vm（无后缀）。
+        $运行平台 = if ($env:OS -eq "Windows_NT") { "windows" } else {
+            $内核 = (& uname -s 2>$null | Out-String).Trim()
+            if ($内核 -eq "Darwin") { "darwin" } elseif ($内核 -eq "Linux") { "linux" } else { "" }
+        }
+        $候选 = @(
+            (Join-Path $根目录 "原生\虚拟机\预编译\$运行平台\cjc_vm.exe"),
+            (Join-Path $根目录 "原生\虚拟机\预编译\$运行平台\cjc_vm"),
+            (Join-Path $根目录 "构建\字节码\cjc_vm.exe"),
+            (Join-Path $根目录 "构建\字节码\cjc_vm")
+        )
+        $vmexe = $候选 | Where-Object { Test-Path $_ } | Select-Object -First 1
+        if (-not $vmexe) {
+            Write-Output "未找到 cjc_vm(.exe)；请先运行 .\cjc.ps1 原生 构建虚拟机，或使用发布包自带的预编译 VM（POSIX 可用 工具\CI\构建虚拟机.sh）。"
             exit 2
         }
         & $vmexe @绝对路径

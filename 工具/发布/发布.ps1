@@ -148,9 +148,58 @@ if (Test-Path $已编译类目录) {
 复制 (Join-Path $root "原生\虚拟机\vm执行.c") (Join-Path $暂存 "原生\虚拟机")
 复制 (Join-Path $root "原生\虚拟机\vm主.c") (Join-Path $暂存 "原生\虚拟机")
 复制 (Join-Path $root "原生\虚拟机\构建虚拟机.ps1") (Join-Path $暂存 "原生\虚拟机")
+复制 (Join-Path $root "工具\CI\构建虚拟机.sh") (Join-Path $暂存 "原生\虚拟机")
+
+# ---- M30 T03.2：三平台预编译 VM 随包（可复现来源：CI artifact 汇总到 构建\字节码\预编译\<平台>\）----
+# D2=全量随包；D3=不可复现/缺失则退回「源码 + 构建脚本」分发，不虚报开箱即用。
+$预编译源根 = Join-Path $root "构建\字节码\预编译"
+$预编译目标根 = Join-Path $暂存 "原生\虚拟机\预编译"
+$随包清单 = @("# M30 VM 三平台预编译清单（发布包内，随 原生\虚拟机\预编译\<平台>\ 分放）")
+$随包平台 = @()
+foreach ($平台 in @("windows", "linux", "darwin")) {
+    $源目录 = Join-Path $预编译源根 $平台
+    $清单源 = Join-Path $源目录 "VM-SHA256.txt"
+    $二进制名 = if ($平台 -eq "windows") { "cjc_vm.exe" } else { "cjc_vm" }
+    $二进制源 = Join-Path $源目录 $二进制名
+    if ((Test-Path -LiteralPath $二进制源) -and (Test-Path -LiteralPath $清单源)) {
+        $目标目录 = Join-Path $预编译目标根 $平台
+        New-Item -ItemType Directory -Force $目标目录 | Out-Null
+        Copy-Item -LiteralPath $二进制源 -Destination (Join-Path $目标目录 $二进制名) -Force
+        Copy-Item -LiteralPath $清单源 -Destination (Join-Path $目标目录 "VM-SHA256.txt") -Force
+        $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $二进制源).Hash
+        $随包清单 += "$平台|$二进制名|SHA256=$sha"
+        $随包平台 += $平台
+        Write-Host "M30 随包 VM：$平台（$二进制名，SHA256 $sha）" -ForegroundColor Green
+    } else {
+        Write-Warning "M30 平台 $平台 预编译 VM 缺失或未附清单；该平台退回「源码 + 构建脚本」分发（不虚报开箱即用）。"
+    }
+}
+if ($随包平台.Count -gt 0) {
+    New-Item -ItemType Directory -Force $预编译目标根 | Out-Null
+    Set-Content -LiteralPath (Join-Path $预编译目标根 "VM-SHA256.txt") -Value $随包清单 -Encoding utf8
+    Write-Host "M30 随包平台：$($随包平台 -join '、')" -ForegroundColor Green
+} else {
+    Write-Warning "M30 无任何平台预编译 VM 随包；发布包仅含源码 + 构建脚本（提示用户本机构建）。"
+}
+
 # 最小 .cjc 示例：ASCII 文件名避免中文文件名在非 UTF-8 ACP 机器上传给 exe 时乱码。
 # 源文件内容仍是中文 Java（类名/打印文本为中文），仅文件名用 ASCII。
 Copy-Item -LiteralPath (Join-Path $root "示例\你好世界.java") -Destination (Join-Path $暂存 "示例\hello.java") -Force
+# M30 T03.3/T04：预编译 hello.cjc 随包 + 一键运行脚本（解压后直接 .\一键运行.ps1 示例\hello.java）。
+# 在主仓库编译（避免暂存目录中文路径经命令行传参丢字），再拷回暂存。
+复制 (Join-Path $root "一键运行.ps1") $暂存
+$示例cjc临时 = Join-Path ([System.IO.Path]::GetTempPath()) ("cjc-hello-" + [guid]::NewGuid().ToString("N") + ".cjc")
+$cjc日志 = Join-Path ([System.IO.Path]::GetTempPath()) "cjc-publish-hello.log"
+# 主仓库示例源名为 你好世界.java；发布包内改名为 hello.java（ASCII 文件名避免传参乱码）。
+& (Join-Path $root "cjc.ps1") 原生 编译字节码 (Join-Path $root "示例\你好世界.java") $示例cjc临时 *> $cjc日志
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $示例cjc临时)) {
+    Write-Warning "M30 预编译 hello.cjc 失败；用户仍可用 一键运行.ps1 现场编译（不虚报预编译示例）。"
+    Get-Content -LiteralPath $cjc日志 -Encoding utf8 -Tail 4 -ErrorAction SilentlyContinue | ForEach-Object { Write-Warning $_ }
+} else {
+    Copy-Item -LiteralPath $示例cjc临时 -Destination (Join-Path $暂存 "示例\hello.cjc") -Force
+    Write-Host "M30 预编译示例随包：示例\hello.cjc" -ForegroundColor Green
+}
+Remove-Item -LiteralPath $示例cjc临时 -Force -ErrorAction SilentlyContinue
 
 New-Item -ItemType Directory -Force (Join-Path $暂存 "工具\cjc") | Out-Null
 Copy-Item "$root\工具\cjc\Cjc.java", "$root\工具\cjc\关键字表.txt", "$root\工具\cjc\近义词典.txt", "$root\工具\cjc\词林.txt", "$root\工具\cjc\词典源.json", "$root\工具\cjc\词典源.py", "$root\工具\cjc\同步词表.ps1", "$root\工具\cjc\词典更新.ps1", "$root\工具\cjc\提交前检查.ps1" `
