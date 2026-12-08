@@ -35,7 +35,6 @@ $自举exe = if ($平台 -eq "linux") {
     Join-Path $根目录 "构建\自举\自举前端.exe"
 }
 $扩展名 = if ($平台 -eq "linux") { ".elf" } elseif ($平台 -eq "darwin") { ".macos" } else { ".exe" }
-$平台参数 = if ($平台 -eq "windows") { @() } else { @("-平台", $平台) }
 
 $script:通过 = 0
 $script:失败 = @()
@@ -60,11 +59,24 @@ function 生成产物([string]$源, [string]$输出, [string]$路由, [switch]$�
     $原别名 = [Environment]::GetEnvironmentVariable('CJC_FRONTEND')
     try {
         设置路由 $路由
-        # -o 必须写成显式命名参数：ValueFromRemainingArguments 下用数组 splatting 会把 "-o" 当位置参数。
-        if ($强制参考) {
-            & $驱动 编译 $源 -o $输出 -无缓存 @平台参数 -参考前端 *> $日志
+        # -o / -平台 必须写成显式命名参数：ValueFromRemainingArguments 下数组 splatting
+        # 会把 "-o" / "-平台" 当位置源文件。LLVM 后端必须走 `llvm 编译` 才会产出 .ll。
+        if ($平台 -eq "windows") {
+            if ($后端 -eq "c") {
+                if ($强制参考) { & $驱动 编译 $源 -o $输出 -无缓存 -参考前端 *> $日志 }
+                else { & $驱动 编译 $源 -o $输出 -无缓存 *> $日志 }
+            } else {
+                if ($强制参考) { & $驱动 llvm 编译 $源 -o $输出 -无缓存 -参考前端 *> $日志 }
+                else { & $驱动 llvm 编译 $源 -o $输出 -无缓存 *> $日志 }
+            }
         } else {
-            & $驱动 编译 $源 -o $输出 -无缓存 @平台参数 *> $日志
+            if ($后端 -eq "c") {
+                if ($强制参考) { & $驱动 编译 $源 -o $输出 -无缓存 -平台 $平台 -参考前端 *> $日志 }
+                else { & $驱动 编译 $源 -o $输出 -无缓存 -平台 $平台 *> $日志 }
+            } else {
+                if ($强制参考) { & $驱动 llvm 编译 $源 -o $输出 -无缓存 -平台 $平台 -参考前端 *> $日志 }
+                else { & $驱动 llvm 编译 $源 -o $输出 -无缓存 -平台 $平台 *> $日志 }
+            }
         }
         $码 = $LASTEXITCODE
     } finally {
@@ -91,7 +103,11 @@ if (-not $需重建) {
 if ($需重建) {
     Write-Output ("对拍自举产物：用参考前端在本平台（{0}）引导编译自举 exe" -f $平台)
     $引导日志 = Join-Path $工作 "引导编译日志.txt"
-    & $驱动 编译 $自举源 -o $自举exe -参考前端 -无缓存 @平台参数 *> $引导日志
+    if ($平台 -eq "windows") {
+        & $驱动 编译 $自举源 -o $自举exe -参考前端 -无缓存 *> $引导日志
+    } else {
+        & $驱动 编译 $自举源 -o $自举exe -参考前端 -无缓存 -平台 $平台 *> $引导日志
+    }
     if (-not (Test-Path $自举exe)) {
         Write-Output "对拍自举产物：本平台自举 exe 现场编译失败（工具链闸门未过）"
         Get-Content $引导日志 -Tail 8 -ErrorAction SilentlyContinue | ForEach-Object { Write-Output ("  " + $_) }

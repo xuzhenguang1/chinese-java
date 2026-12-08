@@ -1198,34 +1198,29 @@ switch ($子命令) {
 
         if ($无缓存) {
             Write-Output "增量：未启用缓存（-无缓存）"
-            if ($目标Unix) {
-                # Unix 无缓存（linux/darwin）：先编 IR 与运行时对象，再统一走「链接可执行」（musl 需手动 crt 顺序）。
-                $运行时对象 = 编译运行时对象 $clang $运行时
-                $无缓存目录 = Join-Path ([System.IO.Path]::GetTempPath()) ("cjc-nocache-" + [guid]::NewGuid().ToString("N"))
-                New-Item -ItemType Directory -Force $无缓存目录 | Out-Null
-                $模块对象 = Join-Path $无缓存目录 "module.o"
-                try {
-                    $模块输出 = & $clang -c @平台编译参数 @asan编译参数 $优化开关 -std=c11 -fwrapv -fno-strict-aliasing $IR文件 -o $模块对象 2>&1
-                    $编译码 = $LASTEXITCODE
-                    if ($编译码 -ne 0) {
-                        $模块输出 | ForEach-Object { Write-Output $_ }
-                    } else {
-                        $编译码 = 链接可执行 $clang $模块对象 $运行时对象 $输出exe
-                    }
-                } finally {
-                    Remove-Item -LiteralPath $无缓存目录 -Recurse -Force -ErrorAction SilentlyContinue
-                }
+            # M29 T04：三平台统一走「IR → 对象 → 链接可执行」。
+            # 「链接可执行」会把模块对象与运行时对象统一复制成 ASCII 名(obj0.o...)再链接，
+            # 规避 Windows clang++/ld 对中文路径/中文对象名的 ANSI 误读
+            # （原 Windows 特例把中文名源与对象直接喂 clang++，影子对拍 35 课全灭）。
+            # musl 手动 crt 顺序 / Mach-O dSYM 也都在「链接可执行」内按平台分流。
+            $运行时对象 = 编译运行时对象 $clang $运行时
+            $无缓存目录 = Join-Path ([System.IO.Path]::GetTempPath()) ("cjc-nocache-" + [guid]::NewGuid().ToString("N"))
+            New-Item -ItemType Directory -Force $无缓存目录 | Out-Null
+            $模块对象 = Join-Path $无缓存目录 "module.o"
+            try {
+                $模块输出 = & $clang -c @平台编译参数 @asan编译参数 $优化开关 -std=c11 -fwrapv -fno-strict-aliasing $IR文件 -o $模块对象 2>&1
+                $编译码 = $LASTEXITCODE
                 if ($编译码 -ne 0) {
-                    Write-Output "clang 编译/链接失败（退出码 $编译码）。"
-                    exit 1
+                    $模块输出 | ForEach-Object { Write-Output $_ }
+                } else {
+                    $编译码 = 链接可执行 $clang $模块对象 $运行时对象 $输出exe
                 }
-            } else {
-                $clangPP = Join-Path (Split-Path $clang -Parent) "clang++.exe"
-                & $clangPP $优化开关 -fexceptions -fwrapv -fno-strict-aliasing -static -I $运行时.目录 $IR文件 @($运行时.源们 | ForEach-Object FullName) (Join-Path $运行时.目录 "异常.cpp") -lm -lwinhttp -lws2_32 -lshell32 @CXX链接库 -o $输出exe
-                if ($LASTEXITCODE -ne 0) {
-                    Write-Output "clang 编译失败（退出码 $LASTEXITCODE）。"
-                    exit 1
-                }
+            } finally {
+                Remove-Item -LiteralPath $无缓存目录 -Recurse -Force -ErrorAction SilentlyContinue
+            }
+            if ($编译码 -ne 0) {
+                Write-Output "clang 编译/链接失败（退出码 $编译码）。"
+                exit 1
             }
         } else {
             $运行时对象 = 编译运行时对象 $clang $运行时
