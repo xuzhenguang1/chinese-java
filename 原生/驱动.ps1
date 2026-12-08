@@ -58,8 +58,9 @@ $宿主平台 = if ($env:OS -eq "Windows_NT") { "windows" } elseif ($IsLinux) { 
 $前端路由 = [Environment]::GetEnvironmentVariable('CJC_前端路由')
 if (-not $前端路由) { $前端路由 = [Environment]::GetEnvironmentVariable('CJC_FRONTEND') }
 if (-not $前端路由) { $前端路由 = "自动" }
-# T05 全绿前必须为 $false；T06 默认切换时改为 $true。
-$自举生产三平台 = $false
+# M29 T06：T05 三平台真机闸门已全绿（CI run 47987251593，PE/ELF/Mach-O 影子对拍 35/35），
+# 默认路由放开到三平台；显式 -参考前端 / CJC_前端路由=参考 仍可一键回退。
+$自举生产三平台 = $true
 
 function 判定前端() {
     if ($参考前端) { return $false }

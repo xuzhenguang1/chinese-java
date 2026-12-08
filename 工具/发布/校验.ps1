@@ -2357,6 +2357,25 @@ if ($三方缺.Count -eq 0) {
     失败项 "M28 解释器三方对拍接线" ("缺：" + ($三方缺 -join "、"))
 }
 
+# 8.34) M29 T06：自举生产路由默认三平台接线（静态断言；真机闸门实跑由 CI 承担）。
+$M29影子脚本 = Join-Path $root "原生\测试\对拍自举产物三平台.ps1"
+$M29接线 = @(
+    @{ 名 = "默认三平台开关"; 条件 = $驱动文本.Contains('$自举生产三平台 = $true') },
+    @{ 名 = "路由优先级"; 条件 = $驱动文本.Contains('if ($参考前端) { return $false }') -and $驱动文本.Contains('if ($前端路由 -eq "参考") { return $false }') -and $驱动文本.Contains('if ($前端路由 -eq "自举") { return $true }') },
+    @{ 名 = "非法路由 fail-closed"; 条件 = $驱动文本.Contains('CJC_前端路由 只接受 参考/自举') -and $驱动文本.Contains('exit 2') },
+    @{ 名 = "平台分桶 exe"; 条件 = $驱动文本.Contains('构建\自举\linux\自举前端') -and $驱动文本.Contains('构建\自举\darwin\自举前端.macos') },
+    @{ 名 = "缓存键并入 exe 哈希"; 条件 = $驱动文本.Contains('|自举exe=') },
+    @{ 名 = "预检可用性"; 条件 = $驱动文本.Contains('预检自举可用性') },
+    @{ 名 = "影子对拍脚本"; 条件 = Test-Path $M29影子脚本 },
+    @{ 名 = "CI 三平台影子步骤"; 条件 = $CI文本.Contains('对拍自举产物三平台.ps1 -平台 windows') -and $CI文本.Contains('对拍自举产物三平台.ps1 -平台 linux') -and $CI文本.Contains('对拍自举产物三平台.ps1 -平台 darwin') }
+)
+$M29缺 = @($M29接线 | Where-Object { -not $_.条件 } | ForEach-Object { $_.名 })
+if ($M29缺.Count -eq 0) {
+    Write-Host "M29 T06：自举生产路由默认三平台接线齐备（开关/优先级/分桶/缓存/预检/影子/CI）" -ForegroundColor Green
+} else {
+    失败项 "M29 自举生产路由接线" ("缺：" + ($M29缺 -join "、"))
+}
+
 Write-Host ""
 if ($失败.Count -eq 0) {
     Write-Host "全部校验通过。" -ForegroundColor Green
