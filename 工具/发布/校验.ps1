@@ -2379,7 +2379,7 @@ if ($M29缺.Count -eq 0) {
 # 8.35) M30：VM 三平台预编译分发与一键体验接线（静态断言；三平台真机构建/逐字节一致由 CI 承担）。
 $adr034路径 = Join-Path $root "文档\原生\ADR\ADR-034-VM三平台预编译分发.md"
 $一键脚本路径 = Join-Path $root "一键运行.ps1"
-$汇总脚本路径 = Join-Path $root "工具\发布\汇总VMArtifact.ps1"
+$汇总脚本路径 = Join-Path $root "原生\工具\汇总VMArtifact.ps1"
 $readme文本 = [System.IO.File]::ReadAllText((Join-Path $root "README.md"), [System.Text.Encoding]::UTF8)
 $adr034文本 = if (Test-Path $adr034路径) { [System.IO.File]::ReadAllText($adr034路径, [System.Text.Encoding]::UTF8) } else { "" }
 $M30接线 = @(
