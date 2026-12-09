@@ -48,6 +48,8 @@ Linux / macOS 用随包 shell 入口，**不需要 PowerShell、不需要 JDK**�
 ./cjc.sh 运行虚拟机 构建/hello.cjc
 ```
 
+zip 不保留 Unix 执行位，首次使用先 `chmod +x cjc.sh 一键运行.sh`（仓库内已带执行位）。
+
 把生成的 `.cjc` 拷到任意平台，用该平台的入口直接跑，输出逐字节一致（Windows 用 `.\cjc.ps1 原生 运行虚拟机`，Linux/macOS 用 `./cjc.sh 运行虚拟机`）。
 
 `一键运行.ps1` / `一键运行.sh` 优先用随包编译器与 VM；若发布包未含该平台预编译二进制（如不可复现时退回源码/JDK 分发），会明确提示——不会静默伪装成开箱即用。macOS 若被 Gatekeeper 拦截，先执行 `xattr -d com.apple.quarantine 原生\虚拟机\预编译\darwin\cjc_vm`。多源 `编译模块字节码` 仍走 Java 参考前端（需 JDK）。详见 [发布说明](发布说明-1.6.2.md) §3。
