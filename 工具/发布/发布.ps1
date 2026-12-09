@@ -182,12 +182,52 @@ if ($随包平台.Count -gt 0) {
     Write-Warning "M30 无任何平台预编译 VM 随包；发布包仅含源码 + 构建脚本（提示用户本机构建）。"
 }
 
+# ---- M31 T04.3：三平台自举编译器随包（可复现来源：CI artifact 汇总到 构建\自举\预编译\<平台>\）----
+# D4=缺平台退回 Java 参考前端 + JDK 提示，不虚报免 JDK。保留自举源码作可复现来源。
+New-Item -ItemType Directory -Force (Join-Path $暂存 "原生\自举") | Out-Null
+复制 (Join-Path $root "原生\自举\自举前端.java") (Join-Path $暂存 "原生\自举\自举前端.java")
+# 驱动的 确保自举exe已编译 以时间戳判断是否需要 javac 重建；发布包里源码是快照，
+# 固化为旧时间戳，确保随包 exe 永远更新，避免用户无 JDK 时被触发重建。
+(Get-Item (Join-Path $暂存 "原生\自举\自举前端.java")).LastWriteTime = [datetime]'2020-01-01'
+$编译器源根 = Join-Path $root "构建\自举\预编译"
+$编译器目标根 = Join-Path $暂存 "原生\自举\预编译"
+$编译器清单 = @("# M31 自举编译器三平台预编译清单（发布包内，随 原生\自举\预编译\<平台>\ 分放）")
+$编译器随包 = @()
+foreach ($平台 in @("windows", "linux", "darwin")) {
+    $源目录 = Join-Path $编译器源根 $平台
+    $清单源 = Join-Path $源目录 "编译器-SHA256.txt"
+    $二进制名 = if ($平台 -eq "windows") { "自举前端.exe" } elseif ($平台 -eq "linux") { "自举前端" } else { "自举前端.macos" }
+    $二进制源 = Join-Path $源目录 $二进制名
+    if ((Test-Path -LiteralPath $二进制源) -and (Test-Path -LiteralPath $清单源)) {
+        $目标目录 = Join-Path $编译器目标根 $平台
+        New-Item -ItemType Directory -Force $目标目录 | Out-Null
+        Copy-Item -LiteralPath $二进制源 -Destination (Join-Path $目标目录 $二进制名) -Force
+        Copy-Item -LiteralPath $清单源 -Destination (Join-Path $目标目录 "编译器-SHA256.txt") -Force
+        $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $二进制源).Hash
+        $编译器清单 += "$平台|$二进制名|SHA256=$sha"
+        $编译器随包 += $平台
+        Write-Host "M31 随包编译器：$平台（$二进制名，SHA256 $sha）" -ForegroundColor Green
+    } else {
+        Write-Warning "M31 平台 $平台 自举编译器缺失或未附清单；该平台编译将退回 Java 参考前端（需 JDK），不虚报免 JDK。"
+    }
+}
+if ($编译器随包.Count -gt 0) {
+    New-Item -ItemType Directory -Force $编译器目标根 | Out-Null
+    Set-Content -LiteralPath (Join-Path $编译器目标根 "编译器-SHA256.txt") -Value $编译器清单 -Encoding utf8
+    Write-Host "M31 随包编译器平台：$($编译器随包 -join '、')" -ForegroundColor Green
+} else {
+    Write-Warning "M31 无任何平台自举编译器随包；发布包编译将走 Java 参考前端（需 JDK）。"
+}
+
 # 最小 .cjc 示例：ASCII 文件名避免中文文件名在非 UTF-8 ACP 机器上传给 exe 时乱码。
 # 源文件内容仍是中文 Java（类名/打印文本为中文），仅文件名用 ASCII。
 Copy-Item -LiteralPath (Join-Path $root "示例\你好世界.java") -Destination (Join-Path $暂存 "示例\hello.java") -Force
 # M30 T03.3/T04：预编译 hello.cjc 随包 + 一键运行脚本（解压后直接 .\一键运行.ps1 示例\hello.java）。
 # 在主仓库编译（避免暂存目录中文路径经命令行传参丢字），再拷回暂存。
 复制 (Join-Path $root "一键运行.ps1") $暂存
+# M31 T05：POSIX 平台免 PowerShell 入口随包（Windows 继续用 .ps1）。
+复制 (Join-Path $root "cjc.sh") $暂存
+复制 (Join-Path $root "一键运行.sh") $暂存
 $示例cjc临时 = Join-Path ([System.IO.Path]::GetTempPath()) ("cjc-hello-" + [guid]::NewGuid().ToString("N") + ".cjc")
 $cjc日志 = Join-Path ([System.IO.Path]::GetTempPath()) "cjc-publish-hello.log"
 # 主仓库示例源名为 你好世界.java；发布包内改名为 hello.java（ASCII 文件名避免传参乱码）。

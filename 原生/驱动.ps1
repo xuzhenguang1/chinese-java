@@ -377,6 +377,24 @@ function 取文本哈希 {
     }
 }
 
+# M31：自举前端的 编译字节码 命令输出 hex 文本（每字节两字符），这里解码为二进制 .cjc。
+# 与 对拍字节码不动点.ps1 / 对拍标准库字节码.ps1 的 Hex转字节 同口径；产物须与参考侧逐字节一致。
+function Hex转字节 {
+    param([string]$Hex文本, [string]$输出路径)
+    $净 = $Hex文本.Trim()
+    if ($净.Length % 2 -ne 0) { throw "hex 长度为奇数" }
+    $字节 = New-Object byte[] ($净.Length / 2)
+    for ($i = 0; $i -lt $字节.Length; $i++) {
+        $字节[$i] = [System.Convert]::ToByte($净.Substring($i * 2, 2), 16)
+    }
+    $父目录 = Split-Path -Parent $输出路径
+    if ($父目录 -and -not (Test-Path -LiteralPath $父目录)) {
+        New-Item -ItemType Directory -Force -Path $父目录 | Out-Null
+    }
+    [System.IO.File]::WriteAllBytes($输出路径, $字节)
+    return $字节.Length
+}
+
 # 驱动、前端、中间表示与后端源码任一变化都会让缓存失效，避免改了编译器还复用旧产物。
 function 取工具链哈希 {
     # 平台/target/sysroot 纳入哈希：切换平台后缓存必然失效，避免 PE/ELF 串味。
@@ -822,6 +840,40 @@ switch ($子命令) {
         }
         $源 = @(转绝对路径 @($参数[1]))[0]
         $输出 = @(转绝对路径 @($参数[2]))[0]
+        # M31（ADR-035）：单源字节码编译走自举生产路由；自举 exe 输出 hex，这里解码为二进制 .cjc。
+        # 自举时跳过 确保前端已编译，发布包有随包 exe 即不需要 JDK；-参考前端 / 环境变量仍可一键回退。
+        if ($使用自举前端) {
+            预检自举可用性
+            Write-Output "前端：自举（字节码）"
+            $临时目录 = Join-Path ([System.IO.Path]::GetTempPath()) ("cjc-bytecode-" + [guid]::NewGuid().ToString("N"))
+            New-Item -ItemType Directory -Force -Path $临时目录 | Out-Null
+            $hex文件 = Join-Path $临时目录 "boot.hex"
+            try {
+                # 源路径沿用 M29 单源口径：相对根目录 + 工作目录切到根目录，避免绝对路径/中文路径传参失真。
+                # 自举侧自行把源相对化到根（自举前端.java:17490-17500），与参考侧 相对化() 同口径。
+                $源相对 = 取根相对源 $源
+                $根正 = $根目录.Replace('\', '/')
+                Push-Location $根目录
+                try {
+                    & $自举exe路径 编译字节码 $根正 $源相对 $hex文件 2>&1 | ForEach-Object { Write-Output $_ }
+                    $前端码 = $LASTEXITCODE
+                } finally {
+                    Pop-Location
+                }
+                if ($前端码 -ne 0 -or -not (Test-Path -LiteralPath $hex文件)) {
+                    Write-Output "自举字节码生成失败（退出码 $前端码）。"
+                    exit 1
+                }
+                $长度 = Hex转字节 ([System.IO.File]::ReadAllText($hex文件, [System.Text.Encoding]::UTF8)) $输出
+                Write-Output ("已生成字节码：{0}（自举，{1} 字节）" -f $输出, $长度)
+                exit 0
+            } catch {
+                Write-Output ("自举字节码生成失败：" + $_.Exception.Message)
+                exit 1
+            } finally {
+                Remove-Item -LiteralPath $临时目录 -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
         确保前端已编译
         运行前端 (@('编译字节码', $根目录, $源, $输出))
         exit $LASTEXITCODE
@@ -831,6 +883,8 @@ switch ($子命令) {
             Write-Output "用法：.\cjc.ps1 原生 编译模块字节码 <输出 .cjc> <入口源文件> <其他源文件...>"
             exit 2
         }
+        # M31 D2=A：自举前端当前只有单源 编译字节码；多源仍走 Java 参考并明确提示，不重生成不动点基线。
+        Write-Output "提示：多源字节码暂走 Java 参考前端（需 JDK）；单源可用自举免 JDK。"
         $输出 = @(转绝对路径 @($参数[1]))[0]
         $绝对路径 = @(转绝对路径 @($参数[2..($参数.Count - 1)]))
         确保前端已编译

@@ -137,6 +137,40 @@ jobs:
           & .\原生\测试\对拍自举产物三平台.ps1 -平台 windows -后端 llvm -根目录 $env:GITHUB_WORKSPACE
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # M31 T03：字节码轨自举切生产硬闸门——35 课 .cjc 参考/自举逐字节 + VM 输出一致。
+      - name: M31 字节码自举影子对拍（Windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & .\原生\测试\对拍字节码自举产物三平台.ps1 -平台 windows -根目录 $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # M31 T04：自举编译器二进制附清单并上传 artifact，供发布流程汇总随包。
+      - name: M31 编译器清单（Windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:GITHUB_WORKSPACE '构建\自举\自举前端.exe'
+          if (-not (Test-Path $exe)) { Write-Error "自举 exe 缺失：$exe"; exit 1 }
+          $目录 = Join-Path $env:GITHUB_WORKSPACE '构建\自举\预编译\windows'
+          New-Item -ItemType Directory -Force $目录 | Out-Null
+          Copy-Item -LiteralPath $exe -Destination (Join-Path $目录 '自举前端.exe') -Force
+          $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash
+          $版本行 = (clang --version 2>&1 | Select-Object -First 1)
+          $清单 = @('# M31 自举编译器预编译清单（Windows）', '平台=windows', '二进制=自举前端.exe', "SHA256=$sha", "大小字节=$((Get-Item $exe).Length)", "工具链=$版本行", '构建命令=cjc.ps1 原生 编译 原生\自举\自举前端.java -参考前端 -无缓存')
+          Set-Content -LiteralPath (Join-Path $目录 '编译器-SHA256.txt') -Value $清单 -Encoding utf8
+          "M31 windows 编译器 SHA256: $sha" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: 上传自举编译器 artifact（Windows）
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cjc-bootstrap-windows
+          path: |
+            构建/自举/预编译/windows/自举前端.exe
+            构建/自举/预编译/windows/编译器-SHA256.txt
+          if-no-files-found: error
+
       # ---------------- Ubuntu 专有：ELF 全量对拍 ----------------
       - name: 安装 ELF 工具链（clang / qemu / python3）
         if: runner.os == 'Linux'
@@ -230,6 +264,49 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & ./原生/测试/对拍自举产物三平台.ps1 -平台 linux -后端 llvm -根目录 $env:GITHUB_WORKSPACE
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # M31 T03/T04：字节码轨影子对拍 + 编译器 artifact。
+      - name: M31 字节码自举影子对拍（Linux）
+        if: runner.os == 'Linux'
+        shell: pwsh
+        run: |
+          & ./原生/测试/对拍字节码自举产物三平台.ps1 -平台 linux -根目录 $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: M31 编译器清单（Linux）
+        if: runner.os == 'Linux'
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:GITHUB_WORKSPACE '构建/自举/linux/自举前端'
+          if (-not (Test-Path $exe)) { Write-Error "自举 exe 缺失：$exe"; exit 1 }
+          $目录 = Join-Path $env:GITHUB_WORKSPACE '构建/自举/预编译/linux'
+          New-Item -ItemType Directory -Force $目录 | Out-Null
+          Copy-Item -LiteralPath $exe -Destination (Join-Path $目录 '自举前端') -Force
+          $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash
+          $版本行 = (clang --version 2>&1 | Select-Object -First 1)
+          $清单 = @('# M31 自举编译器预编译清单（Linux）', '平台=linux', '二进制=自举前端', "SHA256=$sha", "大小字节=$((Get-Item $exe).Length)", "工具链=$版本行", '构建命令=cjc.ps1 原生 编译 原生\自举\自举前端.java -参考前端 -无缓存')
+          Set-Content -LiteralPath (Join-Path $目录 '编译器-SHA256.txt') -Value $清单 -Encoding utf8
+          "M31 linux 编译器 SHA256: $sha" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: 上传自举编译器 artifact（Linux）
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: cjc-bootstrap-linux
+          path: |
+            构建/自举/预编译/linux/自举前端
+            构建/自举/预编译/linux/编译器-SHA256.txt
+          if-no-files-found: error
+
+      # M31 T05：POSIX 最小入口真机链路（免 java / PowerShell，直接调随包 exe 与 VM）。
+      - name: cjc.sh 零依赖链路（Linux）
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          chmod +x ./cjc.sh ./一键运行.sh
+          ./cjc.sh 编译字节码 '示例/你好世界.java' /tmp/m31-hello.cjc
+          ./cjc.sh 运行虚拟机 /tmp/m31-hello.cjc
+          ./一键运行.sh '示例/你好世界.java'
 
   # M21 ADR-024 G7：Mach-O 真机对拍在 macOS runner 执行（本机 Windows 无 SDK）。
   # 骨架 + CI 待跑口径：本机只做静态断言，真机 35 课 C/LLVM 对拍在此 job 实跑。
@@ -333,3 +410,42 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & ./原生/测试/对拍自举产物三平台.ps1 -平台 darwin -后端 llvm -根目录 $env:GITHUB_WORKSPACE
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      # M31 T03/T04：字节码轨影子对拍 + 编译器 artifact。
+      - name: M31 字节码自举影子对拍（macOS）
+        shell: pwsh
+        run: |
+          & ./原生/测试/对拍字节码自举产物三平台.ps1 -平台 darwin -根目录 $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: M31 编译器清单（macOS）
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:GITHUB_WORKSPACE '构建/自举/darwin/自举前端.macos'
+          if (-not (Test-Path $exe)) { Write-Error "自举 exe 缺失：$exe"; exit 1 }
+          $目录 = Join-Path $env:GITHUB_WORKSPACE '构建/自举/预编译/darwin'
+          New-Item -ItemType Directory -Force $目录 | Out-Null
+          Copy-Item -LiteralPath $exe -Destination (Join-Path $目录 '自举前端.macos') -Force
+          $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash
+          $版本行 = (clang --version 2>&1 | Select-Object -First 1)
+          $清单 = @('# M31 自举编译器预编译清单（Darwin）', '平台=darwin', '二进制=自举前端.macos', "SHA256=$sha", "大小字节=$((Get-Item $exe).Length)", "工具链=$版本行", '构建命令=cjc.ps1 原生 编译 原生\自举\自举前端.java -参考前端 -无缓存')
+          Set-Content -LiteralPath (Join-Path $目录 '编译器-SHA256.txt') -Value $清单 -Encoding utf8
+          "M31 darwin 编译器 SHA256: $sha" >> $env:GITHUB_STEP_SUMMARY
+
+      - name: 上传自举编译器 artifact（macOS）
+        uses: actions/upload-artifact@v4
+        with:
+          name: cjc-bootstrap-darwin
+          path: |
+            构建/自举/预编译/darwin/自举前端.macos
+            构建/自举/预编译/darwin/编译器-SHA256.txt
+          if-no-files-found: error
+
+      # M31 T05：POSIX 最小入口真机链路（免 java / PowerShell）。
+      - name: cjc.sh 零依赖链路（macOS）
+        shell: bash
+        run: |
+          chmod +x ./cjc.sh ./一键运行.sh
+          ./cjc.sh 编译字节码 '示例/你好世界.java' /tmp/m31-hello.cjc
+          ./cjc.sh 运行虚拟机 /tmp/m31-hello.cjc
+          ./一键运行.sh '示例/你好世界.java'

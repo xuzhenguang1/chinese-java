@@ -729,12 +729,13 @@ if ($含原生) {
     # M24：ADR-026（Superseded）与 ADR-027（Accepted）；M25 D3：ADR-028（socket 降级非目标，M27 起 Superseded）；
     # M27：ADR-029（VM 标准库完整能力，取代 ADR-028）、ADR-030（registry 签名）；
     # M28：ADR-031（自举 LLVM 值返回 ABI 参数化）、ADR-032（解释器轨三方对拍口径）；
-    # M29：ADR-033（自举前端生产路由与回退）；M30：ADR-034（VM 三平台预编译分发与一键运行）。
+    # M29：ADR-033（自举前端生产路由与回退）；M30：ADR-034（VM 三平台预编译分发与一键运行）；
+    # M31：ADR-035（字节码轨自举切生产与零依赖分发）。
     # 同为已归档的决策记录，计入齐备数量；作废不等于删除，历史决策仍需可追溯。
-    if ($adr文件.Count -eq 34) {
-        Write-Host "原生 M0：ADR 34 份齐备（含 ADR-026/028 Superseded / ADR-027、029、030、031、032、033、034 Accepted）" -ForegroundColor Green
+    if ($adr文件.Count -eq 35) {
+        Write-Host "原生 M0：ADR 35 份齐备（含 ADR-026/028 Superseded / ADR-027、029、030、031、032、033、034、035 Accepted）" -ForegroundColor Green
     } else {
-        失败项 "原生 M0 ADR" "ADR 数量应为 34，实际 $($adr文件.Count)"
+        失败项 "原生 M0 ADR" "ADR 数量应为 35，实际 $($adr文件.Count)"
     }
 
     # 8.1) 原生 M1：35 课 Token/AST、黄金快照可重复、词法/语法/新手提示反例
@@ -2396,6 +2397,28 @@ if ($M30缺.Count -eq 0) {
     Write-Host "M30 T05：VM 三平台预编译分发与一键体验接线齐备（ADR/发布/探测/一键/审计/CI/文档）" -ForegroundColor Green
 } else {
     失败项 "M30 预编译分发接线" ("缺：" + ($M30缺 -join "、"))
+}
+
+# 8.36) M31：字节码轨自举切生产与零依赖分发接线（静态断言；三平台真机对拍由 CI 承担）。
+$adr035路径 = Join-Path $root "文档\原生\ADR\ADR-035-字节码轨自举切生产与零依赖分发.md"
+$adr035文本 = if (Test-Path $adr035路径) { [System.IO.File]::ReadAllText($adr035路径, [System.Text.Encoding]::UTF8) } else { "" }
+$汇总编译脚本路径 = Join-Path $root "原生\工具\汇总编译Artifact.ps1"
+$汇总编译文本 = if (Test-Path $汇总编译脚本路径) { [System.IO.File]::ReadAllText($汇总编译脚本路径, [System.Text.Encoding]::UTF8) } else { "" }
+$M31接线 = @(
+    @{ 名 = "ADR-035 Accepted"; 条件 = (Test-Path $adr035路径) -and $adr035文本.Contains('状态：**Accepted**') -and $adr035文本.Contains('字节码轨自举切生产') },
+    @{ 名 = "编译字节码自举路由与 hex 解码"; 条件 = $驱动文本.Contains('前端：自举（字节码）') -and $驱动文本.Contains('function Hex转字节') -and $驱动文本.Contains('预检自举可用性') },
+    @{ 名 = "多源显式提示 Java 参考"; 条件 = $驱动文本.Contains('提示：多源字节码暂走 Java 参考前端') },
+    @{ 名 = "发布含三平台编译器与 POSIX 入口"; 条件 = $发布文本.Contains('编译器-SHA256.txt') -and $发布文本.Contains('原生\自举\预编译') -and $发布文本.Contains('cjc.sh') -and $发布文本.Contains('一键运行.sh') },
+    @{ 名 = "POSIX 入口存在"; 条件 = (Test-Path (Join-Path $root "cjc.sh")) -and (Test-Path (Join-Path $root "一键运行.sh")) },
+    @{ 名 = "artifact 汇总可审计"; 条件 = $汇总编译文本.Contains('SHA256') -and $汇总编译文本.Contains('gh run download') -and $汇总编译文本.Contains('cjc-bootstrap-') },
+    @{ 名 = "CI 三平台编译器 artifact 与影子对拍"; 条件 = $CI文本.Contains('name: cjc-bootstrap-windows') -and $CI文本.Contains('name: cjc-bootstrap-linux') -and $CI文本.Contains('name: cjc-bootstrap-darwin') -and $CI文本.Contains('对拍字节码自举产物三平台.ps1') },
+    @{ 名 = "README 零依赖口径"; 条件 = $readme文本.Contains('cjc.sh') -and $readme文本.Contains('免 JDK') -and $readme文本.Contains('编译器-SHA256.txt') }
+)
+$M31缺 = @($M31接线 | Where-Object { -not $_.条件 } | ForEach-Object { $_.名 })
+if ($M31缺.Count -eq 0) {
+    Write-Host "M31 T06：字节码轨自举切生产与零依赖分发接线齐备（ADR/路由/发布/POSIX/审计/CI/文档）" -ForegroundColor Green
+} else {
+    失败项 "M31 零依赖分发接线" ("缺：" + ($M31缺 -join "、"))
 }
 
 Write-Host ""
