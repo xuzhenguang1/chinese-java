@@ -145,6 +145,14 @@ jobs:
           & .\原生\测试\对拍字节码自举产物三平台.ps1 -平台 windows -根目录 $env:GITHUB_WORKSPACE
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # M32 T03/T07：多源（六源/十源/最小）参考 vs 自举 .cjc 逐字节 + VM 输出一致。
+      - name: M32 多源字节码影子对拍（Windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          & .\原生\测试\对拍多源字节码自举产物三平台.ps1 -平台 windows -根目录 $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       # M31 T04：自举编译器二进制附清单并上传 artifact，供发布流程汇总随包。
       - name: M31 编译器清单（Windows）
         if: runner.os == 'Windows'
@@ -273,6 +281,14 @@ jobs:
           & ./原生/测试/对拍字节码自举产物三平台.ps1 -平台 linux -根目录 $env:GITHUB_WORKSPACE
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # M32 T03/T07：多源（六源/十源/最小）三平台硬闸门（Linux）。
+      - name: M32 多源字节码影子对拍（Linux）
+        if: runner.os == 'Linux'
+        shell: pwsh
+        run: |
+          & ./原生/测试/对拍多源字节码自举产物三平台.ps1 -平台 linux -根目录 $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: M31 编译器清单（Linux）
         if: runner.os == 'Linux'
         shell: pwsh
@@ -307,6 +323,10 @@ jobs:
           ./cjc.sh 编译字节码 '示例/你好世界.java' /tmp/m31-hello.cjc
           ./cjc.sh 运行虚拟机 /tmp/m31-hello.cjc
           ./一键运行.sh '示例/你好世界.java'
+          # M32 T04.2：多源也走自举，免 java / PowerShell。
+          ./cjc.sh 编译模块字节码 /tmp/m32-multi.cjc '示例/multi/main.java' '示例/multi/greeting.java'
+          ./cjc.sh 运行虚拟机 /tmp/m32-multi.cjc
+          ./一键运行.sh '示例/multi/main.java' '示例/multi/greeting.java'
 
   # M21 ADR-024 G7：Mach-O 真机对拍在 macOS runner 执行（本机 Windows 无 SDK）。
   # 骨架 + CI 待跑口径：本机只做静态断言，真机 35 课 C/LLVM 对拍在此 job 实跑。
@@ -418,6 +438,13 @@ jobs:
           & ./原生/测试/对拍字节码自举产物三平台.ps1 -平台 darwin -根目录 $env:GITHUB_WORKSPACE
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # M32 T03/T07：多源（六源/十源/最小）三平台硬闸门（macOS）。
+      - name: M32 多源字节码影子对拍（macOS）
+        shell: pwsh
+        run: |
+          & ./原生/测试/对拍多源字节码自举产物三平台.ps1 -平台 darwin -根目录 $env:GITHUB_WORKSPACE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: M31 编译器清单（macOS）
         shell: pwsh
         run: |
@@ -449,3 +476,7 @@ jobs:
           ./cjc.sh 编译字节码 '示例/你好世界.java' /tmp/m31-hello.cjc
           ./cjc.sh 运行虚拟机 /tmp/m31-hello.cjc
           ./一键运行.sh '示例/你好世界.java'
+          # M32 T04.2：多源也走自举，免 java / PowerShell。
+          ./cjc.sh 编译模块字节码 /tmp/m32-multi.cjc '示例/multi/main.java' '示例/multi/greeting.java'
+          ./cjc.sh 运行虚拟机 /tmp/m32-multi.cjc
+          ./一键运行.sh '示例/multi/main.java' '示例/multi/greeting.java'

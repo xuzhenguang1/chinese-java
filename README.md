@@ -52,7 +52,7 @@ zip 不保留 Unix 执行位，首次使用先 `chmod +x cjc.sh 一键运行.sh`
 
 把生成的 `.cjc` 拷到任意平台，用该平台的入口直接跑，输出逐字节一致（Windows 用 `.\cjc.ps1 原生 运行虚拟机`，Linux/macOS 用 `./cjc.sh 运行虚拟机`）。
 
-`一键运行.ps1` / `一键运行.sh` 优先用随包编译器与 VM；若发布包未含该平台预编译二进制（如不可复现时退回源码/JDK 分发），会明确提示——不会静默伪装成开箱即用。macOS 若被 Gatekeeper 拦截，先执行 `xattr -d com.apple.quarantine 原生\虚拟机\预编译\darwin\cjc_vm`。多源 `编译模块字节码` 仍走 Java 参考前端（需 JDK）。详见 [发布说明](发布说明-1.6.2.md) §3。
+`一键运行.ps1` / `一键运行.sh` 优先用随包编译器与 VM；若发布包未含该平台预编译二进制（如不可复现时退回源码/JDK 分发），会明确提示——不会静默伪装成开箱即用。macOS 若被 Gatekeeper 拦截，先执行 `xattr -d com.apple.quarantine 原生\虚拟机\预编译\darwin\cjc_vm`。多源 `编译模块字节码` 自 M32 起也默认走自举、免 JDK，仅显式回退到参考前端时才需 JDK。详见 [发布说明](发布说明-1.6.2.md) §3。
 
 ## 最常用的写法
 
@@ -130,6 +130,13 @@ java "-Dstdout.encoding=UTF-8" -cp 构建\教程 第01课你好世界
 ```powershell
 .\cjc.ps1 原生 编译模块字节码 构建\工程.cjc 示例工程\src\main\中文\演示\应用\主程序.java <其他源文件...>
 .\cjc.ps1 原生 运行虚拟机 构建\工程.cjc
+```
+
+Linux / macOS 同样免 JDK：
+
+```bash
+./cjc.sh 编译模块字节码 构建/工程.cjc 示例工程/src/main/中文/演示/应用/主程序.java <其他源文件...>
+./一键运行.sh 示例/multi/main.java 示例/multi/greeting.java
 ```
 
 `.cjc` 路径已支持 HTTP 与原始 socket（`网络.取文本/连接/发送/接收/关闭`）及真并行线程池（`并发.固定线程池/提交/取结果`）；详见「已知限制」与 `ADR-029`。JIT 仍为明确非目标。
@@ -220,5 +227,5 @@ CI 配置在 `.github\workflows\校验.yml`：windows-latest / ubuntu-latest 双
 5. 近义词典须与关键字表同目录；原生补丁与 VSCode 数据由 `同步词表.ps1` 生成，修改词表后需重新运行。
 6. 近义词越多，与普通中文标识符重名的概率越高；重名候选应加入 `排除词`（详见 [语言规范](语言规范.md)）。
 7. `.cjc` 跨平台轨已支持 HTTP、原始 socket 与真并行线程池（M27，见 `文档/原生/ADR/ADR-029-VM标准库完整能力.md`；ADR-028 已 Superseded）；JIT 仍为明确非目标。原生 C/LLVM 轨的 HTTP 冒烟与 VM 网络能力各自独立，不互相替代。
-8. `.cjc` 的平台无关指字节码本身：发布包已自带三平台 C VM 预编译二进制（M30）与三平台自举编译器（M31），Windows 用 `.ps1`、Linux/macOS 用 `.sh`，解压即可编译并运行，无需 JDK / clang / PowerShell；若某平台预编译不可用则退回「源码 + 构建脚本 / Java 参考前端 + JDK」并明确提示（不虚报开箱即用）。多源 `编译模块字节码` 仍走 Java 参考前端（需 JDK）。这仍是免安装的跨平台字节码运行方式，不是带 JIT 的跨平台 JRE。
+8. `.cjc` 的平台无关指字节码本身：发布包已自带三平台 C VM 预编译二进制（M30）与三平台自举编译器（M31），Windows 用 `.ps1`、Linux/macOS 用 `.sh`，解压即可编译并运行，无需 JDK / clang / PowerShell；若某平台预编译不可用则退回「源码 + 构建脚本 / Java 参考前端 + JDK」并明确提示（不虚报开箱即用）。单源与多源 `编译模块字节码` 均默认走自举、免 JDK；只有显式 `-参考前端` / `CJC_前端路由=参考` 回退时才需要 JDK。这仍是免安装的跨平台字节码运行方式，不是带 JIT 的跨平台 JRE。
 9. 35 课三方对拍全通不等于完整 Java 语法通过；原生 C/LLVM 后端对可变参数、多维数组 JSON 等有明确未支持分支，以 `文档/原生/M24-字节码VM/对拍报告.md` 与 ADR 为准。

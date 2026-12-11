@@ -730,12 +730,14 @@ if ($含原生) {
     # M27：ADR-029（VM 标准库完整能力，取代 ADR-028）、ADR-030（registry 签名）；
     # M28：ADR-031（自举 LLVM 值返回 ABI 参数化）、ADR-032（解释器轨三方对拍口径）；
     # M29：ADR-033（自举前端生产路由与回退）；M30：ADR-034（VM 三平台预编译分发与一键运行）；
-    # M31：ADR-035（字节码轨自举切生产与零依赖分发）。
+    # M31：ADR-035（字节码轨自举切生产与零依赖分发）；M32：ADR-036（多源字节码自举切生产与零 JDK 闭环）；
+    # M33：ADR-037（行号旁路表根治与冻结基线重生成）。
+    # M34：ADR-038（AST 源行号不可变重构与多源逐字节闭合）。
     # 同为已归档的决策记录，计入齐备数量；作废不等于删除，历史决策仍需可追溯。
-    if ($adr文件.Count -eq 35) {
-        Write-Host "原生 M0：ADR 35 份齐备（含 ADR-026/028 Superseded / ADR-027、029、030、031、032、033、034、035 Accepted）" -ForegroundColor Green
+    if ($adr文件.Count -eq 38) {
+        Write-Host "原生 M0：ADR 38 份齐备（含 ADR-026/028 Superseded / ADR-027、029、030、031、032、033、034、035、036、037、038 Accepted）" -ForegroundColor Green
     } else {
-        失败项 "原生 M0 ADR" "ADR 数量应为 35，实际 $($adr文件.Count)"
+        失败项 "原生 M0 ADR" "ADR 数量应为 38，实际 $($adr文件.Count)"
     }
 
     # 8.1) 原生 M1：35 课 Token/AST、黄金快照可重复、词法/语法/新手提示反例
@@ -2407,7 +2409,7 @@ $汇总编译文本 = if (Test-Path $汇总编译脚本路径) { [System.IO.File
 $M31接线 = @(
     @{ 名 = "ADR-035 Accepted"; 条件 = (Test-Path $adr035路径) -and $adr035文本.Contains('状态：**Accepted**') -and $adr035文本.Contains('字节码轨自举切生产') },
     @{ 名 = "编译字节码自举路由与 hex 解码"; 条件 = $驱动文本.Contains('前端：自举（字节码）') -and $驱动文本.Contains('function Hex转字节') -and $驱动文本.Contains('预检自举可用性') },
-    @{ 名 = "多源显式提示 Java 参考"; 条件 = $驱动文本.Contains('提示：多源字节码暂走 Java 参考前端') },
+    @{ 名 = "多源回退提示 JDK（M32 默认自举，回退才需 JDK）"; 条件 = ($驱动文本.Contains('提示：多源字节码暂走 Java 参考前端') -or $驱动文本.Contains('提示：多源字节码走 Java 参考前端（需 JDK）')) },
     @{ 名 = "发布含三平台编译器与 POSIX 入口"; 条件 = $发布文本.Contains('编译器-SHA256.txt') -and $发布文本.Contains('原生\自举\预编译') -and $发布文本.Contains('cjc.sh') -and $发布文本.Contains('一键运行.sh') },
     @{ 名 = "POSIX 入口存在"; 条件 = (Test-Path (Join-Path $root "cjc.sh")) -and (Test-Path (Join-Path $root "一键运行.sh")) },
     @{ 名 = "artifact 汇总可审计"; 条件 = $汇总编译文本.Contains('SHA256') -and $汇总编译文本.Contains('gh run download') -and $汇总编译文本.Contains('cjc-bootstrap-') },
@@ -2419,6 +2421,49 @@ if ($M31缺.Count -eq 0) {
     Write-Host "M31 T06：字节码轨自举切生产与零依赖分发接线齐备（ADR/路由/发布/POSIX/审计/CI/文档）" -ForegroundColor Green
 } else {
     失败项 "M31 零依赖分发接线" ("缺：" + ($M31缺 -join "、"))
+}
+
+# 8.37) M34/ADR-038：AST 行号 record 值相等覆盖复刻 —— 10 源 .cjc 逐字节一致（7 处差异归零）。
+# 静态断言接线；真机逐字节闸门由 原生\测试\对拍多源字节码自举产物三平台.ps1 与 CI 三 job 承担。
+$adr038路径 = Join-Path $root "文档\原生\ADR\ADR-038-AST源行号不可变重构.md"
+$adr038文本 = if (Test-Path $adr038路径) { [System.IO.File]::ReadAllText($adr038路径, [System.Text.Encoding]::UTF8) } else { "" }
+$自举前端文本 = [System.IO.File]::ReadAllText((Join-Path $root "原生\自举\自举前端.java"), [System.Text.Encoding]::UTF8)
+$M34接线 = @(
+    @{ 名 = "ADR-038 存在且记 Accepted"; 条件 = (Test-Path $adr038路径) -and $adr038文本.Contains('ADR-038') -and $adr038文本.Contains('Accepted') },
+    @{ 名 = "行号覆盖表复刻 record 值相等覆盖"; 条件 = $自举前端文本.Contains('类 行号覆盖表') -and $自举前端文本.Contains('内容签名') -and $自举前端文本.Contains('行号覆盖表.写入') -and $自举前端文本.Contains('行号覆盖表.查') },
+    @{ 名 = "降级按内容签名覆盖源行"; 条件 = $自举前端文本.Contains('覆盖行 = 行号覆盖表.查') -and $自举前端文本.Contains('结果.行 = 有效行') },
+    @{ 名 = "catch 块显式写签名"; 条件 = $自举前端文本.Contains('抓取块.内容签名') -and $自举前端文本.Contains('不经 解析语句()') },
+    @{ 名 = "每次编译清空覆盖表"; 条件 = $自举前端文本.Contains('行号覆盖表.清空()') -and $自举前端文本.Contains('当前文件序') }
+)
+$M34缺 = @($M34接线 | Where-Object { -not $_.条件 } | ForEach-Object { $_.名 })
+if ($M34缺.Count -eq 0) {
+    Write-Host "M34 T06：行号 record 值相等覆盖复刻接线齐备（ADR-038/覆盖表/降级/catch/清空）" -ForegroundColor Green
+} else {
+    失败项 "M34 行号覆盖接线" ("缺：" + ($M34缺 -join "、"))
+}
+
+# 8.37 补充) M32/ADR-036：多源字节码切自举与零 JDK 闭环接线（真机逐字节闸门由新增多源影子脚本承担）。
+$adr036路径 = Join-Path $root "文档\原生\ADR\ADR-036-多源字节码自举切生产与零JDK闭环.md"
+$adr036文本 = if (Test-Path $adr036路径) { [System.IO.File]::ReadAllText($adr036路径, [System.Text.Encoding]::UTF8) } else { "" }
+$多源脚本路径 = Join-Path $root "原生\测试\对拍多源字节码自举产物三平台.ps1"
+$多源脚本文本 = if (Test-Path $多源脚本路径) { [System.IO.File]::ReadAllText($多源脚本路径, [System.Text.Encoding]::UTF8) } else { "" }
+$cjcsh文本 = [System.IO.File]::ReadAllText((Join-Path $root "cjc.sh"), [System.Text.Encoding]::UTF8)
+$一键sh文本 = [System.IO.File]::ReadAllText((Join-Path $root "一键运行.sh"), [System.Text.Encoding]::UTF8)
+$教程文本 = [System.IO.File]::ReadAllText((Join-Path $root "教程\教程.md"), [System.Text.Encoding]::UTF8)
+$发布说明文本 = [System.IO.File]::ReadAllText((Join-Path $root "发布说明-1.6.2.md"), [System.Text.Encoding]::UTF8)
+$M32接线 = @(
+    @{ 名 = "ADR-036 Accepted"; 条件 = (Test-Path $adr036路径) -and $adr036文本.Contains('ADR-036') -and $adr036文本.Contains('Accepted') },
+    @{ 名 = "多源三平台硬闸门脚本"; 条件 = (Test-Path $多源脚本路径) -and $多源脚本文本.Contains('六源') -and $多源脚本文本.Contains('十源') -and $多源脚本文本.Contains('最小') -and $多源脚本文本.Contains('编译模块字节码') },
+    @{ 名 = "CI 三平台多源对拍"; 条件 = $CI文本.Contains('对拍多源字节码自举产物三平台.ps1 -平台 windows') -and $CI文本.Contains('对拍多源字节码自举产物三平台.ps1 -平台 linux') -and $CI文本.Contains('对拍多源字节码自举产物三平台.ps1 -平台 darwin') },
+    @{ 名 = "POSIX 多源免 JDK 通道"; 条件 = $cjcsh文本.Contains('编译模块字节码') -and -not $cjcsh文本.Contains('多源字节码暂走 Java 参考前端') -and $一键sh文本.Contains('编译模块字节码') },
+    @{ 名 = "发布包最小多源样例"; 条件 = $发布文本.Contains('示例\multi\main.java') -and $发布文本.Contains('示例\multi\greeting.java') },
+    @{ 名 = "文档无多源需 JDK 旧口径"; 条件 = -not $readme文本.Contains('多源 `编译模块字节码` 仍走 Java 参考前端（需 JDK）') -and -not $教程文本.Contains('仍走 Java 参考前端，需 JDK') -and -not $发布说明文本.Contains('多源 `编译模块字节码` 仍走 Java 参考前端（需 JDK）') }
+)
+$M32缺 = @($M32接线 | Where-Object { -not $_.条件 } | ForEach-Object { $_.名 })
+if ($M32缺.Count -eq 0) {
+    Write-Host "M32 T06：多源字节码自举与零 JDK 闭环接线齐备（ADR/脚本/CI/POSIX/样例/文档）" -ForegroundColor Green
+} else {
+    失败项 "M32 多源零 JDK 接线" ("缺：" + ($M32缺 -join "、"))
 }
 
 Write-Host ""

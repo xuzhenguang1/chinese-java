@@ -883,10 +883,42 @@ switch ($子命令) {
             Write-Output "用法：.\cjc.ps1 原生 编译模块字节码 <输出 .cjc> <入口源文件> <其他源文件...>"
             exit 2
         }
-        # M31 D2=A：自举前端当前只有单源 编译字节码；多源仍走 Java 参考并明确提示，不重生成不动点基线。
-        Write-Output "提示：多源字节码暂走 Java 参考前端（需 JDK）；单源可用自举免 JDK。"
         $输出 = @(转绝对路径 @($参数[1]))[0]
         $绝对路径 = @(转绝对路径 @($参数[2..($参数.Count - 1)]))
+        # M32（ADR-036）：多源字节码编译也走自举生产路由；自举 exe 输出 hex，这里解码为二进制 .cjc。
+        # 首个源文件是入口，其余按传入顺序；复用 M31 的 Hex转字节 与 fail-closed 预检，无第二套解码。
+        if ($使用自举前端) {
+            预检自举可用性
+            Write-Output "前端：自举（多源字节码）"
+            $临时目录 = Join-Path ([System.IO.Path]::GetTempPath()) ("cjc-mod-bytecode-" + [guid]::NewGuid().ToString("N"))
+            New-Item -ItemType Directory -Force -Path $临时目录 | Out-Null
+            $hex文件 = Join-Path $临时目录 "boot.hex"
+            try {
+                # 源路径沿用 M29/M31 口径：相对根目录 + 工作目录切到根目录，避免绝对路径/中文路径传参失真。
+                $源相对们 = @($绝对路径 | ForEach-Object { 取根相对源 $_ })
+                $根正 = $根目录.Replace('\', '/')
+                Push-Location $根目录
+                try {
+                    & $自举exe路径 编译模块字节码 $根正 $hex文件 @源相对们 2>&1 | ForEach-Object { Write-Output $_ }
+                    $前端码 = $LASTEXITCODE
+                } finally {
+                    Pop-Location
+                }
+                if ($前端码 -ne 0 -or -not (Test-Path -LiteralPath $hex文件)) {
+                    Write-Output "自举多源字节码生成失败（退出码 $前端码）。"
+                    exit 1
+                }
+                $长度 = Hex转字节 ([System.IO.File]::ReadAllText($hex文件, [System.Text.Encoding]::UTF8)) $输出
+                Write-Output ("已生成字节码：{0}（自举多源，{1} 字节）" -f $输出, $长度)
+                exit 0
+            } catch {
+                Write-Output ("自举多源字节码生成失败：" + $_.Exception.Message)
+                exit 1
+            } finally {
+                Remove-Item -LiteralPath $临时目录 -Recurse -Force -ErrorAction SilentlyContinue
+            }
+        }
+        Write-Output "提示：多源字节码走 Java 参考前端（需 JDK）；用默认路由可自举免 JDK。"
         确保前端已编译
         运行前端 (@('编译模块字节码', $根目录, $输出) + $绝对路径)
         exit $LASTEXITCODE

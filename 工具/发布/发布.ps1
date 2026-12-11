@@ -222,6 +222,10 @@ if ($编译器随包.Count -gt 0) {
 # 最小 .cjc 示例：ASCII 文件名避免中文文件名在非 UTF-8 ACP 机器上传给 exe 时乱码。
 # 源文件内容仍是中文 Java（类名/打印文本为中文），仅文件名用 ASCII。
 Copy-Item -LiteralPath (Join-Path $root "示例\你好世界.java") -Destination (Join-Path $暂存 "示例\hello.java") -Force
+# M32 T04.3：最小多源样例随包（ASCII 文件名 + 中文源码），用于 cjc.sh / 一键运行.sh 免 JDK 多源链路。
+New-Item -ItemType Directory -Force (Join-Path $暂存 "示例\multi") | Out-Null
+Copy-Item -LiteralPath (Join-Path $root "示例\multi\main.java"), (Join-Path $root "示例\multi\greeting.java") `
+    (Join-Path $暂存 "示例\multi") -Force
 # M30 T03.3/T04：预编译 hello.cjc 随包 + 一键运行脚本（解压后直接 .\一键运行.ps1 示例\hello.java）。
 # 在主仓库编译（避免暂存目录中文路径经命令行传参丢字），再拷回暂存。
 复制 (Join-Path $root "一键运行.ps1") $暂存
