@@ -202,7 +202,22 @@ if ($pythonCmd) {
         $服务 = Start-Process -FilePath $pythonCmd -ArgumentList $Http参数 -PassThru
     }
     try {
-        Start-Sleep -Milliseconds 800
+        # CI 上 http.server 启动可能慢于 800ms（偶发 JVM 侧连接失败，诊断显示 System.Object[]）。
+        # 轮询端口就绪，最多等 5 秒，避免固定 sleep 造成 flaky。
+        $就绪 = $false
+        $截止 = (Get-Date).AddSeconds(5)
+        while ((Get-Date) -lt $截止) {
+            if ($服务.HasExited) { break }
+            $探针 = $null
+            try {
+                $探针 = [System.Net.Sockets.TcpClient]::new()
+                $结果 = $探针.BeginConnect('127.0.0.1', 18921, $null, $null)
+                if ($结果.AsyncWaitHandle.WaitOne(200) -and $探针.Connected) { $就绪 = $true; break }
+            } catch { } finally {
+                if ($探针) { $探针.Dispose() }
+            }
+            Start-Sleep -Milliseconds 100
+        }
         对拍 "HTTP" $hj $hv "m27http"
     } finally {
         if ($服务 -and -not $服务.HasExited) { Stop-Process -Id $服务.Id -Force -ErrorAction SilentlyContinue }
