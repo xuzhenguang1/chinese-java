@@ -2165,15 +2165,15 @@ public class Sample {
 
 运行 "M26 文档版本与口径" {
     $版本 = Get-Content (Join-Path $root "工具\版本.json") -Raw -Encoding UTF8 | ConvertFrom-Json
-    if ($版本.'扩展' -ne "0.15.0" -or $版本.'发布' -ne "1.6.2") {
-        失败项 "M26 版本单一源" "期望 扩展=0.15.0 / 发布=1.6.2，实际 $($版本.'扩展') / $($版本.'发布')"
+    if ($版本.'扩展' -ne "0.15.0" -or $版本.'发布' -ne "1.7.0") {
+        失败项 "M26 版本单一源" "期望 扩展=0.15.0 / 发布=1.7.0，实际 $($版本.'扩展') / $($版本.'发布')"
     }
     # 字面量含反引号时必须用单引号：PowerShell 双引号会把 ` 当转义符吞掉。
     $文档断言 = @(
         @{ 名 = "README"; 文件 = "README.md"; 必 = @("产物双轨与跨平台字节码", "编译模块字节码", "macOS Mach-O job"); 禁 = @("（windows-latest + Temurin JDK 25）") },
         @{ 名 = "语言规范"; 文件 = "语言规范.md"; 必 = @('`.cjc` 轨并存', "macOS Mach-O job"); 禁 = @("编译产物是标准 `.class`，任何 JVM 都能运行") },
         @{ 名 = "速查表"; 文件 = "速查表.md"; 必 = @("编译模块字节码", "构建虚拟机"); 禁 = @() },
-        @{ 名 = "发布说明"; 文件 = "发布说明-1.6.2.md"; 必 = @("VS Code 扩展：0.15.0", "成员 52 / 声明 3 / 静态 56"); 禁 = @("VS Code 扩展：0.14.1", "成员 45 / 声明 3 / 静态 47") },
+        @{ 名 = "发布说明"; 文件 = "发布说明-1.7.0.md"; 必 = @("VS Code 扩展：0.15.0", "成员 52 / 声明 3 / 静态 56"); 禁 = @("VS Code 扩展：0.14.1", "成员 45 / 声明 3 / 静态 47") },
         @{ 名 = "教程"; 文件 = "教程\教程.md"; 必 = @("chinese-java-0.15.0.vsix", "编译模块字节码"); 禁 = @("chinese-java-0.14.1.vsix") },
         @{ 名 = "CHANGELOG"; 文件 = "CHANGELOG.md"; 必 = @("M12–M25", "DWARF 修复", "M25"); 禁 = @() },
         @{ 名 = "ADR-027"; 文件 = "文档\原生\ADR\ADR-027-自建字节码VM跨平台路线.md"; 必 = @("ADR-028", "35 课没有网络用例"); 禁 = @("35 课网络必测项过不去", "阶段 2 补 VM 侧 socket 内建") },
@@ -2450,7 +2450,7 @@ $多源脚本文本 = if (Test-Path $多源脚本路径) { [System.IO.File]::Rea
 $cjcsh文本 = [System.IO.File]::ReadAllText((Join-Path $root "cjc.sh"), [System.Text.Encoding]::UTF8)
 $一键sh文本 = [System.IO.File]::ReadAllText((Join-Path $root "一键运行.sh"), [System.Text.Encoding]::UTF8)
 $教程文本 = [System.IO.File]::ReadAllText((Join-Path $root "教程\教程.md"), [System.Text.Encoding]::UTF8)
-$发布说明文本 = [System.IO.File]::ReadAllText((Join-Path $root "发布说明-1.6.2.md"), [System.Text.Encoding]::UTF8)
+$发布说明文本 = [System.IO.File]::ReadAllText((Join-Path $root "发布说明-1.7.0.md"), [System.Text.Encoding]::UTF8)
 $M32接线 = @(
     @{ 名 = "ADR-036 Accepted"; 条件 = (Test-Path $adr036路径) -and $adr036文本.Contains('ADR-036') -and $adr036文本.Contains('Accepted') },
     @{ 名 = "多源三平台硬闸门脚本"; 条件 = (Test-Path $多源脚本路径) -and $多源脚本文本.Contains('六源') -and $多源脚本文本.Contains('十源') -and $多源脚本文本.Contains('最小') -and $多源脚本文本.Contains('编译模块字节码') },

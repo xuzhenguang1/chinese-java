@@ -92,7 +92,7 @@ jobs:
         with:
           name: cjc-vm-windows
           path: |
-            构建/字节码/cjc_vm.exe
+            构建/字节码/预编译/windows/cjc_vm.exe
             构建/字节码/预编译/windows/VM-SHA256.txt
           if-no-files-found: error
 
